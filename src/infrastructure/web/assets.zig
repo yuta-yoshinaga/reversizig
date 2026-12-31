@@ -1,6 +1,7 @@
 //! Static files held in memory.
 const std = @import("std");
 
+/// A file of the shared page, ready to serve.
 pub const Asset = struct { path: []const u8, body: []const u8, etag: []const u8, content_type: []const u8 };
 
 const types = std.StaticStringMap([]const u8).initComptime(.{
