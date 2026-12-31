@@ -26,7 +26,7 @@ The session store is in memory. After a restart, the game is restored from the b
 
 `public/` is a copy of the shared page. Do not edit it here. Make page changes in reversigo, then sync the shared page using `scripts/shared-page.sh`.
 
-`tests/golden/` records the Go version's behavior. Do not change expected results to match an implementation. Keep `tests/golden.zig` and `tests/golden/` unchanged. Coverage has not been measured.
+`tests/golden/` records the behavior of reversigo v1.9.3 (102 games, 8,092 steps, made by `tests/golden/generate.sh`). Do not change expected results to match an implementation. Keep `tests/golden.zig` and `tests/golden/` unchanged. Coverage has not been measured.
 
 ## Testing
 
@@ -38,3 +38,4 @@ Run the relevant Zig test step after changes. Use `scripts/shared-page.sh check`
 - Use only Zig's standard library; do not add external dependencies.
 - Keep the shared page unchanged in this repository; update it in reversigo and sync its release tag.
 - Preserve the page and server contract when changing the HTTP interface or cookies.
+- Write commit messages as conventional commits, such as `fix: keep the session of a slow player`.

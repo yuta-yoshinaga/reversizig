@@ -35,6 +35,8 @@ const Connection = struct {
     deadline: i96,
     /// Waits for a request, so that a server that stops need not wait for it.
     idle: bool = true,
+    /// A client whose body is late still gets an answer.
+    body: enum { none, reading, late } = .none,
 
     const never = std.math.maxInt(i96);
 };
@@ -73,11 +75,28 @@ const Server = struct {
         connection.stream.close(self.io);
     }
 
-    fn setDeadline(self: *Server, connection: *Connection, timeout: ?Io.Duration) void {
-        const deadline = if (timeout) |duration| self.now() + duration.nanoseconds else Connection.never;
+    fn setDeadline(self: *Server, connection: *Connection, timeout: Io.Duration) void {
+        const deadline = self.now() + timeout.nanoseconds;
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         connection.deadline = deadline;
+    }
+
+    fn startBody(self: *Server, connection: *Connection) void {
+        const deadline = self.now() + self.options.body_timeout.nanoseconds;
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        connection.deadline = deadline;
+        connection.body = .reading;
+    }
+
+    /// Ends the deadline of the body. Returns whether the body was late.
+    fn endBody(self: *Server, connection: *Connection) bool {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        defer connection.body = .none;
+        connection.deadline = Connection.never;
+        return connection.body == .late;
     }
 
     /// Marks the start or the end of a request. Returns false if the server stops.
@@ -107,7 +126,12 @@ const Server = struct {
                 .idle => connection.idle,
                 .all => true,
             };
-            if (selected) connection.stream.shutdown(self.io, .both) catch {};
+            if (!selected) continue;
+            if (which == .late and connection.body == .reading) {
+                connection.body = .late;
+                connection.deadline = time + self.options.write_timeout.nanoseconds;
+                connection.stream.shutdown(self.io, .recv) catch {};
+            } else connection.stream.shutdown(self.io, .both) catch {};
         }
     }
 
@@ -159,6 +183,7 @@ const Server = struct {
                 const status: http.Status = switch (err) {
                     error.HttpHeadersOversize => .request_header_fields_too_large,
                     error.StreamTooLong => .payload_too_large,
+                    error.RequestTimeout => .request_timeout,
                     error.UnknownHttpMethod => .not_implemented,
                     error.HttpExpectationFailed => .expectation_failed,
                     // The client has gone, or was too slow.
@@ -201,17 +226,25 @@ const Server = struct {
             .value = try arena.dupe(u8, header.value),
         });
 
-        self.setDeadline(connection, self.options.body_timeout);
         const has_body = head.transfer_encoding != .none or (head.content_length orelse 0) > 0;
         // The parser never reads such a body, and would take it for the next request.
         if (head.method == .HEAD and has_body) return error.HttpHeadersInvalid;
         if ((head.content_length orelse 0) > max_body) return error.StreamTooLong;
         var body_buffer: [4096]u8 = undefined;
+        self.startBody(connection);
         const body_reader = try request.readerExpectContinue(&body_buffer);
-        const body = try body_reader.allocRemaining(arena, .limited(max_body));
+        const received = body_reader.allocRemaining(arena, .limited(max_body));
+        // From here on there is no deadline: the request may have to wait for its
+        // game or for the CPU player.
+        if (self.endBody(connection)) return error.RequestTimeout;
+        const body = received catch |err| {
+            // Damaged chunks, and not a connection that broke.
+            if (err == error.ReadFailed and parser.reader.body_err != null) return error.HttpHeadersInvalid;
+            return err;
+        };
+        // The reader takes a connection that closes early for the end of the body.
+        if (has_body and parser.reader.state != .ready) return error.HttpRequestTruncated;
 
-        // The request may have to wait for its game or for the CPU player.
-        self.setDeadline(connection, null);
         const response = try self.app.handle(arena, .{
             .method = head.method,
             .target = target,
@@ -222,7 +255,7 @@ const Server = struct {
             if (std.mem.findAny(u8, header.value, "\r\n") != null) return error.InvalidHeader;
         }
         self.setDeadline(connection, self.options.write_timeout);
-        const keep_alive = head.keep_alive and !self.isStopping();
+        const keep_alive = head.keep_alive and !wantsClose(headers.items) and !self.isStopping();
         try writeResponse(parser.out, keep_alive, head.method == .HEAD, response);
         return keep_alive;
     }
@@ -232,6 +265,18 @@ const security_headers = [_]http.Header{
     .{ .name = "x-content-type-options", .value = "nosniff" },
     .{ .name = "referrer-policy", .value = "same-origin" },
 };
+
+/// Finds `close` in a list of options, where the parser does not look for it.
+fn wantsClose(headers: []const http.Header) bool {
+    for (headers) |header| {
+        if (!std.ascii.eqlIgnoreCase(header.name, "connection")) continue;
+        var options = std.mem.splitScalar(u8, header.value, ',');
+        while (options.next()) |option| {
+            if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, option, " \t"), "close")) return true;
+        }
+    }
+    return false;
+}
 
 /// Writes a response. The application gives the length itself for a HEAD request.
 fn writeResponse(out: *Io.Writer, keep_alive: bool, is_head: bool, response: web.Response) Io.Writer.Error!void {
@@ -324,13 +369,13 @@ const TestServer = struct {
     }
 
     /// Stops the server as the signal handler does.
-    fn stop(self: *TestServer) !void {
+    fn stop(self: *TestServer) void {
         const io = testing.io;
         _ = std.os.linux.shutdown(self.listener.socket.handle, std.os.linux.SHUT.RDWR);
-        try self.group.await(io);
+        self.group.await(io) catch self.failed.store(true, .release);
         self.listener.deinit(io);
         self.app.deinit();
-        try testing.expect(!self.failed.load(.acquire));
+        if (self.failed.load(.acquire)) @panic("the server failed");
     }
 
     fn connect(self: *TestServer) !Client {
@@ -380,6 +425,7 @@ fn expectAnswer(server: *TestServer, want: []const u8, request: []const u8) !voi
 test "one connection serves several requests" {
     var server: TestServer = undefined;
     try server.start(.{});
+    defer server.stop();
     var etag: []const u8 = "";
     var length: usize = 0;
     for (server.app.files) |file| if (std.mem.eql(u8, file.path, "/index.html")) {
@@ -420,13 +466,13 @@ test "one connection serves several requests" {
     try testing.expect(std.mem.endsWith(u8, version, "\r\n\r\nunknown\n"));
     try testing.expectEqual(1, count(version, "connection: close\r\n"));
     try testing.expectEqual(null, answers.next());
-    try server.stop();
 }
 
 test "requests that are too large or damaged are refused" {
     var server: TestServer = undefined;
     // An accepted request must fail the test, not stop it.
     try server.start(.{ .idle_timeout = .fromSeconds(1), .watch_interval = .fromMilliseconds(100) });
+    defer server.stop();
     try expectAnswer(&server, "HTTP/1.1 400 ", "NOPE\r\n\r\n");
     try expectAnswer(&server, "HTTP/1.1 501 ", "BREW /pot HTTP/1.1\r\n\r\n");
     try expectAnswer(&server, "HTTP/1.1 400 ", "HEAD / HTTP/1.1\r\nContent-Length: 4\r\n\r\nGET ");
@@ -444,12 +490,48 @@ test "requests that are too large or damaged are refused" {
     );
     defer testing.allocator.free(chunked);
     try expectAnswer(&server, "HTTP/1.1 413 ", chunked);
-    try server.stop();
+}
+
+test "a body that ends too early is not a command" {
+    var server: TestServer = undefined;
+    try server.start(.{});
+    defer server.stop();
+    for ([_][]const u8{
+        "Content-Length: 20\r\n\r\nfunc=reset",
+        "Transfer-Encoding: chunked\r\n\r\na\r\nfunc=reset\r\n",
+    }) |rest| {
+        var client = try server.connect();
+        defer client.close();
+        try client.send("POST /FrontController HTTP/1.1\r\n");
+        try client.send(rest);
+        try client.stream.shutdown(testing.io, .send);
+        const answer = try client.readAll();
+        defer testing.allocator.free(answer);
+        try testing.expect(std.mem.startsWith(u8, answer, "HTTP/1.1 400 "));
+    }
+}
+
+test "a body that comes too slowly is answered with a timeout" {
+    var server: TestServer = undefined;
+    try server.start(.{ .body_timeout = .fromMilliseconds(100), .watch_interval = .fromMilliseconds(20) });
+    defer server.stop();
+    try expectAnswer(&server, "HTTP/1.1 408 ", "POST /FrontController HTTP/1.1\r\nContent-Length: 20\r\n\r\nfunc=reset");
+    try expectAnswer(&server, "HTTP/1.1 408 ", "POST /FrontController HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\na\r\nfunc");
+}
+
+test "close is found among other connection options" {
+    var server: TestServer = undefined;
+    try server.start(.{ .idle_timeout = .fromSeconds(1), .watch_interval = .fromMilliseconds(100) });
+    defer server.stop();
+    const answer = try server.exchange("GET /version HTTP/1.1\r\nConnection: keep-alive, Close\r\n\r\n");
+    defer testing.allocator.free(answer);
+    try testing.expectEqual(1, count(answer, "connection: close\r\n"));
 }
 
 test "a client that sends one byte after another is cut off" {
     var server: TestServer = undefined;
     try server.start(.{ .header_timeout = .fromMilliseconds(200), .watch_interval = .fromMilliseconds(20) });
+    defer server.stop();
     var client = try server.connect();
     defer client.close();
     // Each byte comes long before the deadline, but the deadline does not move.
@@ -458,21 +540,21 @@ test "a client that sends one byte after another is cut off" {
         try Io.sleep(testing.io, .fromMilliseconds(20), .awake);
     } else false;
     try testing.expect(cut);
-    try server.stop();
 }
 
 test "a connection without a request is cut off" {
     var server: TestServer = undefined;
     try server.start(.{ .idle_timeout = .fromMilliseconds(100), .watch_interval = .fromMilliseconds(20) });
+    defer server.stop();
     const answer = try server.exchange("GET /version HTTP/1.1\r\n\r\n");
     defer testing.allocator.free(answer);
     try testing.expect(std.mem.endsWith(u8, answer, "unknown\n"));
-    try server.stop();
 }
 
 test "a server that stops does not wait for idle connections" {
     var server: TestServer = undefined;
     try server.start(.{ .shutdown_grace = .fromSeconds(30) });
+    errdefer server.stop();
     var client = try server.connect();
     defer client.close();
     try client.send("GET /version HTTP/1.1\r\n\r\n");
@@ -480,14 +562,15 @@ test "a server that stops does not wait for idle connections" {
     var reader = client.stream.reader(testing.io, &buffer);
     while (std.mem.find(u8, reader.interface.buffered(), "unknown\n") == null) try reader.interface.fillMore();
     const start = Io.Clock.now(.awake, testing.io);
-    try server.stop();
+    server.stop();
     const elapsed = start.durationTo(Io.Clock.now(.awake, testing.io));
-    try testing.expect(elapsed.toSeconds() < 5);
+    if (elapsed.toSeconds() >= 5) @panic("the server waited for an idle connection");
 }
 
 test "connections over the limit are closed" {
     var server: TestServer = undefined;
     try server.start(.{ .max_connections = 1 });
+    defer server.stop();
     var first = try server.connect();
     defer first.close();
     // The answer shows that the server has registered the connection.
@@ -500,5 +583,4 @@ test "connections over the limit are closed" {
     const answer = try second.readAll();
     defer testing.allocator.free(answer);
     try testing.expectEqualStrings("", answer);
-    try server.stop();
 }

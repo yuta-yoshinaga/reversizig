@@ -5,7 +5,7 @@
 ## できること
 
 - CPU との対戦（弱い・普通・やや強い・強い、先手か後手を選択）と、1 台での二人対戦
-- 6×6 から 20×20 までの盤
+- 6×6 から 16×16 までの盤
 - 置ける場所と、裏返せる石の数の表示（アシストモード）
 - 直前に置かれた石の印と、CPU の強さごとの戦績（最後まで打った対局だけを数えます）
 - 待った（1 手戻す。CPU との対局では自分の番まで戻ります。使った対局は戦績に数えません）
@@ -51,15 +51,23 @@ docker run --rm -p 8080:8080 reversizig
 | `src/infrastructure/` | HTTP ルート、Cookie、セッション、静的ファイル |
 | `public/` | 画面（HTML、CSS、JavaScript） |
 
-画面の `public/` は reversigo の共通画面です。`scripts/shared-page.sh check` で複製を確認できます。画面を直すときは reversigo 側を直してください。
+画面の `public/` は reversigo v1.9.3 の複製です。違いは `index.html` の起動行と `og:image` のホストの 2 か所です。`scripts/shared-page.sh check` で確かめられます。画面を直すときは reversigo 側を直してください。
+
+### Go 版との一致
+
+`tests/golden/cpu_games.jsonl` には、Go 版の乱数を固定して記録した 102 局、8,092 手順を収録しています。`tests/golden.zig` が応答と Cookie を照合します。記録の作り直しには Go が必要です。
+
+```sh
+tests/golden/generate.sh <reversigo の場所> v1.9.3
+```
 
 ### Go 版との違い
 
 - セッションはメモリに保存し、ゲーム Cookie から再開します
-- 形式 2 のゲーム Cookie を読み込みます
-- `/version` は `unknown` を返します
+- 古い形式 1 の Cookie は読み込みません
+- `/version` は環境変数 `RENDER_GIT_COMMIT` の値を返します。ないときは `unknown` です
 - 同時に進める対局の処理数を CPU の数で制限します
-- `para` の JSON 項目名は大文字と小文字を区別し、`null` は受け付けません
+- `para` の JSON 項目名は大文字と小文字を区別し、値が `null` の項目は受け付けません。画面はこのような値を送りません
 
 ## ほかの言語の版
 
