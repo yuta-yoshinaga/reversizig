@@ -327,3 +327,53 @@ test "a search whose budget ends early keeps the order of the last full depth" {
     reorder(&order, &.{ 2, 1 });
     try testing.expectEqualSlices(usize, &.{ 2, 1, 3, 0 }, &order);
 }
+
+fn finalDifference(board: *const Board, turn: Color) i32 {
+    const legal = board.legalMoves(turn);
+    if (legal.len == 0) {
+        if (board.legalMoves(turn.opponent()).len == 0) return @as(i32, board.stoneCount(turn)) - @as(i32, board.stoneCount(turn.opponent()));
+        return -finalDifference(board, turn.opponent());
+    }
+    var best: i32 = std.math.minInt(i32);
+    for (legal) |point| {
+        var next = board.*;
+        next.play(turn, point) catch unreachable;
+        best = @max(best, -finalDifference(&next, turn.opponent()));
+    }
+    return best;
+}
+
+test "exact_endgame_search_returns_only_moves_with_maximum_final_stone_difference" {
+    var board = try Board.init(6);
+    var turn: Color = .black;
+    while (board.size() * board.size() - board.stoneCount(.black) - board.stoneCount(.white) > 5) {
+        const legal = board.legalMoves(turn);
+        if (legal.len > 0) try board.play(turn, legal[0]);
+        turn = turn.opponent();
+    }
+    if (board.legalMoves(turn).len == 0) turn = turn.opponent();
+    const moves = board.legalMoves(turn);
+    try testing.expect(moves.len > 0);
+    var values: [400]i32 = undefined;
+    var best: i32 = std.math.minInt(i32);
+    for (moves, 0..) |point, i| {
+        var next = board;
+        try next.play(turn, point);
+        values[i] = -finalDifference(&next, turn.opponent());
+        best = @max(best, values[i]);
+    }
+    var lower = false;
+    var expected: [400]usize = undefined;
+    var expected_len: usize = 0;
+    for (values[0..moves.len], 0..) |value, i| {
+        if (value < best) lower = true;
+        if (value == best) {
+            expected[expected_len] = i;
+            expected_len += 1;
+        }
+    }
+    try testing.expect(lower);
+    var got: [400]usize = undefined;
+    const got_len = bestMoves(&board, turn, SEARCH_BUDGET, &got);
+    try testing.expectEqualSlices(usize, expected[0..expected_len], got[0..got_len]);
+}
