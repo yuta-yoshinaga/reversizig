@@ -14,4 +14,4 @@ fi
 
 zig fmt --check build.zig build.zig.zon src tests
 zig build
-[[ ${1:-} == quick ]] || zig build test
+[[ ${1:-} == quick ]] || zig build test test-web test-golden
