@@ -340,6 +340,16 @@ fn hasDialog(events: []const Event, title: []const u8, body_part: []const u8) bo
     return false;
 }
 
+fn hasExactEvent(events: []const Event, expected: Event) bool {
+    for (events) |event| if (std.meta.eql(event, expected)) return true;
+    return false;
+}
+
+fn hasExactDialog(events: []const Event, title: []const u8, text: []const u8) bool {
+    for (events) |event| if (event == .dialog and std.mem.eql(u8, event.dialog.title, title) and std.mem.eql(u8, event.dialog.text, text)) return true;
+    return false;
+}
+
 test "moves_event_tracks_play_illegal_move_and_undo" {
     var context: usize = 0;
     var game = Game.init(.{ .context = &context, .pickFn = FirstPicker.pick });
@@ -437,13 +447,16 @@ test "pass_dialog_text_matches_each_mode" {
     game.turn = .black;
     try game.showPass(&events, .black);
     try t.expect(hasDialog(events.list.items, "", "あなたはパスです。"));
+    try t.expectEqual(Color.black, game.turn);
     events.list.clearRetainingCapacity();
     try game.showPass(&events, .white);
     try t.expect(hasDialog(events.list.items, "", "CPUはパスです。"));
+    try t.expectEqual(Color.black, game.turn);
     events.list.clearRetainingCapacity();
     game.setting_value.mode = .two_players;
     try game.showPass(&events, .white);
     try t.expect(hasDialog(events.list.items, "", "プレイヤー2はパスです。"));
+    try t.expectEqual(Color.black, game.turn);
 }
 
 test "end_animation_sorts_board_and_hides_last_move" {
@@ -479,4 +492,141 @@ test "end_animation_sorts_board_and_hides_last_move" {
         found_last = true;
     };
     try t.expect(found_last);
+}
+
+test "undo_against_the_cpu_takes_back_the_move_and_the_answer" {
+    const t = std.testing;
+    var context: usize = 0;
+    var game = Game.init(.{ .context = &context, .pickFn = FirstPicker.pick });
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var events = Events.init(arena.allocator());
+    try game.play(&events, 2, 4);
+    try t.expect(game.moves().len >= 2);
+    events.list.clearRetainingCapacity();
+    try game.undo(&events);
+    try t.expectEqual(Color.black, game.turn);
+    try t.expect(game.moves().len == 0);
+    try t.expect(game.undone());
+
+    var fresh = Game.init(.{ .context = &context, .pickFn = FirstPicker.pick });
+    try fresh.undo(&events);
+    try t.expect(fresh.moves().len == 0);
+    try t.expect(!fresh.undone());
+}
+
+test "undo_does_not_change_an_ended_game" {
+    const t = std.testing;
+    var context: usize = 0;
+    var game = Game.init(.{ .context = &context, .pickFn = FirstPicker.pick });
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var events = Events.init(arena.allocator());
+    _ = try prepareFinalMove(&game, .{ .end_anim = false });
+    try game.end(&events);
+    events.list.clearRetainingCapacity();
+    try game.undo(&events);
+    try t.expect(game.ended());
+    try t.expect(game.moves().len == 0);
+    try t.expect(hasExactEvent(events.list.items, .{ .game_result = .{ .winner = .black, .player = .black, .level = .normal } }));
+}
+
+test "continue_with_rejects_identity_changes_and_keeps_display_preferences" {
+    const t = std.testing;
+    var context: usize = 0;
+    const base = Setting{ .mode = .two_players };
+    const altered = [_]Setting{
+        .{ .mode = .cpu, .level = base.level, .player = base.player, .size = base.size },
+        .{ .mode = base.mode, .level = .strong, .player = base.player, .size = base.size },
+        .{ .mode = base.mode, .level = base.level, .player = .white, .size = base.size },
+        .{ .mode = base.mode, .level = base.level, .player = base.player, .size = 10 },
+    };
+    for (altered) |value| {
+        var game = Game.init(.{ .context = &context, .pickFn = FirstPicker.pick });
+        game.setting_value = base;
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        var events = Events.init(arena.allocator());
+        try t.expect(!try game.continueWith(&events, value));
+        try t.expectEqual(base.mode, game.setting().mode);
+        try t.expectEqual(@as(usize, 0), events.list.items.len);
+    }
+    var game = Game.init(.{ .context = &context, .pickFn = FirstPicker.pick });
+    game.setting_value = base;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var events = Events.init(arena.allocator());
+    try t.expect(try game.continueWith(&events, .{ .mode = .two_players, .assist = false, .speed = .slow, .end_anim = false }));
+    try t.expect(!game.setting().assist);
+    try t.expectEqual(settings.Speed.slow, game.setting().speed);
+    try t.expect(!game.setting().end_anim);
+}
+
+test "replay_restores_cpu_position_and_rejects_wrong_turn_outside_and_finished_games" {
+    const t = std.testing;
+    var context: usize = 0;
+    const picker = cpu.Picker{ .context = &context, .pickFn = FirstPicker.pick };
+    const setting = Setting{ .level = .weak, .end_anim = false };
+    var original = Game.init(picker);
+    original.setting_value = setting;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    var events = Events.init(arena.allocator());
+    try original.start(&events, setting);
+    try original.play(&events, 2, 4);
+    var points: [400]Point = undefined;
+    for (original.moves(), 0..) |move, i| points[i] = move.point;
+    const restored = try Game.replay(setting, points[0..original.moves().len], false, picker);
+    try t.expectEqualSlices(?Color, original.board.cells[0..], restored.board.cells[0..]);
+    try t.expectEqual(original.turn, restored.turn);
+    try t.expectEqualSlices(Move, original.moves(), restored.moves());
+    try t.expectError(error.CpuToMove, Game.replay(setting, &.{.{ .y = 2, .x = 4 }}, false, picker));
+    try t.expectError(error.IllegalMove, Game.replay(setting, &.{.{ .y = 9, .x = 9 }}, false, picker));
+
+    var finished = Game.init(picker);
+    const finished_setting = Setting{ .mode = .two_players, .size = 6, .end_anim = false };
+    try finished.start(&events, finished_setting);
+    while (!finished.ended()) {
+        const point = finished.board.legalMoves(finished.turn)[0];
+        try finished.play(&events, point.y, point.x);
+    }
+    var final_points: [400]Point = undefined;
+    for (finished.moves(), 0..) |move, i| final_points[i] = move.point;
+    const count = finished.moves().len;
+    try t.expectError(error.GameOver, Game.replay(finished.setting(), final_points[0..count], false, picker));
+    const unfinished = try Game.replay(finished.setting(), final_points[0 .. count - 2], false, picker);
+    try t.expectEqual(count - 2, unfinished.moves().len);
+}
+
+test "result_text_and_record_fields_match_go_for_cpu_and_two_player_outcomes" {
+    const Case = struct { mode: settings.Mode, black: u16, white: u16, player: Color, winner: ?Color, text: []const u8, record: bool };
+    const cases = [_]Case{
+        .{ .mode = .two_players, .black = 3, .white = 1, .player = .black, .winner = .black, .text = "プレイヤー1の勝ちです。", .record = false },
+        .{ .mode = .two_players, .black = 1, .white = 3, .player = .black, .winner = .white, .text = "プレイヤー2の勝ちです。", .record = false },
+        .{ .mode = .two_players, .black = 2, .white = 2, .player = .black, .winner = null, .text = "引き分けです。", .record = false },
+        .{ .mode = .cpu, .black = 3, .white = 1, .player = .black, .winner = .black, .text = "あなたの勝ちです。", .record = true },
+        .{ .mode = .cpu, .black = 1, .white = 3, .player = .black, .winner = .white, .text = "あなたの負けです。", .record = true },
+        .{ .mode = .cpu, .black = 1, .white = 3, .player = .white, .winner = .white, .text = "あなたの勝ちです。", .record = true },
+        .{ .mode = .cpu, .black = 2, .white = 2, .player = .black, .winner = null, .text = "引き分けです。", .record = true },
+    };
+    for (cases) |case| {
+        var context: usize = 0;
+        var game = Game.init(.{ .context = &context, .pickFn = FirstPicker.pick });
+        game.setting_value = .{ .mode = case.mode, .size = 6, .end_anim = false };
+        game.turn = case.player;
+        game.board = try Board.init(6);
+        for (0..6) |y| for (0..6) |x| {
+            const index = y * 6 + x;
+            const stone: ?Color = if (index < case.black) .black else if (index < case.black + case.white) .white else null;
+            try game.board.setForcibly(stone, .{ .y = @intCast(y), .x = @intCast(x) });
+        };
+        game.board.recalculate();
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        var events = Events.init(arena.allocator());
+        try game.end(&events);
+        const expected = try std.fmt.allocPrint(arena.allocator(), "プレイヤー1 = {d} プレイヤー2 = {d}\n{s}", .{ case.black, case.white, case.text });
+        try std.testing.expect(hasExactEvent(events.list.items, .{ .game_result = .{ .winner = case.winner, .player = if (case.record) case.player else null, .level = if (case.record) .normal else null } }));
+        try std.testing.expect(hasExactDialog(events.list.items, "ゲーム終了", expected));
+    }
 }

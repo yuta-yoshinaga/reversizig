@@ -391,6 +391,56 @@ const TestServer = struct {
     }
 };
 
+/// More than the socket buffers of both sides hold.
+const large = 32 * 1024 * 1024;
+
+/// Makes the page so large that it cannot be sent at once.
+fn enlargePage(server: *TestServer) !void {
+    for (server.app.files) |*file| if (std.mem.eql(u8, file.path, "/index.html")) {
+        const body = try testing.allocator.alloc(u8, large);
+        @memset(body, 'x');
+        testing.allocator.free(file.body);
+        file.body = body;
+        return;
+    };
+    return error.NoPage;
+}
+
+/// A request that is not answered before `finish`, because another one has its game.
+const Held = struct {
+    server: *TestServer,
+    session: *@import("session.zig").Session,
+    client: Client,
+
+    fn start(server: *TestServer) !Held {
+        const app = &server.app;
+        const session = try app.sessions.create(.init(app.picker));
+        errdefer app.sessions.release(session);
+        try app.sessions.store(session, Io.Clock.now(.awake, testing.io).nanoseconds);
+        session.mutex.lockUncancelable(testing.io);
+        errdefer session.mutex.unlock(testing.io);
+        var client = try server.connect();
+        errdefer client.close();
+        var buffer: [256]u8 = undefined;
+        try client.send(try std.fmt.bufPrint(
+            &buffer,
+            "POST /FrontController HTTP/1.1\r\nCookie: cookie-name={s}\r\nContent-Length: 11\r\n\r\nfunc=redraw",
+            .{&session.id},
+        ));
+        // The table, this function and the request.
+        for (0..200) |_| {
+            if (session.references.load(.monotonic) == 3) return .{ .server = server, .session = session, .client = client };
+            try Io.sleep(testing.io, .fromMilliseconds(10), .awake);
+        }
+        return error.RequestDidNotStart;
+    }
+
+    fn finish(self: *Held) void {
+        self.session.mutex.unlock(testing.io);
+        self.server.app.sessions.release(self.session);
+    }
+};
+
 const Client = struct {
     stream: Io.net.Stream,
 
@@ -401,6 +451,22 @@ const Client = struct {
     fn send(self: *Client, bytes: []const u8) !void {
         var writer = self.stream.writer(testing.io, &.{});
         try writer.interface.writeAll(bytes);
+    }
+
+    /// The length of the body that arrives until the connection ends, also if it breaks.
+    fn bodyLength(self: *Client) !usize {
+        const buffer = try testing.allocator.alloc(u8, 1024 * 1024);
+        defer testing.allocator.free(buffer);
+        var reader = self.stream.reader(testing.io, buffer);
+        try testing.expectEqualStrings("HTTP/1.1 200 OK\r\n", try reader.interface.takeDelimiterInclusive('\n'));
+        while (!std.mem.eql(u8, try reader.interface.takeDelimiterInclusive('\n'), "\r\n")) {}
+        var total = reader.interface.bufferedLen();
+        reader.interface.tossBuffered();
+        while (true) {
+            reader.interface.fillMore() catch return total;
+            total += reader.interface.bufferedLen();
+            reader.interface.tossBuffered();
+        }
     }
 
     fn readAll(self: *Client) ![]u8 {
@@ -583,4 +649,85 @@ test "connections over the limit are closed" {
     const answer = try second.readAll();
     defer testing.allocator.free(answer);
     try testing.expectEqualStrings("", answer);
+}
+
+test "no limit stops a request that waits for its game" {
+    var server: TestServer = undefined;
+    const short: Io.Duration = .fromMilliseconds(400);
+    try server.start(.{
+        .idle_timeout = short,
+        .header_timeout = short,
+        .body_timeout = short,
+        .write_timeout = short,
+        .watch_interval = .fromMilliseconds(20),
+    });
+    defer server.stop();
+    var held: Held = try .start(&server);
+    defer held.client.close();
+    {
+        defer held.finish();
+        try Io.sleep(testing.io, .fromMilliseconds(1000), .awake);
+    }
+    const answer = try held.client.readAll();
+    defer testing.allocator.free(answer);
+    try testing.expect(std.mem.startsWith(u8, answer, "HTTP/1.1 200 OK\r\n"));
+    try testing.expectEqual(1, count(answer, "[SUCCESS]"));
+}
+
+test "a client that does not read the answer is cut off" {
+    var server: TestServer = undefined;
+    try server.start(.{ .write_timeout = .fromMilliseconds(200), .watch_interval = .fromMilliseconds(20) });
+    defer server.stop();
+    try enlargePage(&server);
+    var client = try server.connect();
+    defer client.close();
+    try client.send("GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
+    try Io.sleep(testing.io, .fromMilliseconds(1500), .awake);
+    try testing.expect(try client.bodyLength() < large);
+}
+
+test "a client that reads gets the whole answer" {
+    var server: TestServer = undefined;
+    try server.start(.{ .watch_interval = .fromMilliseconds(20) });
+    defer server.stop();
+    try enlargePage(&server);
+    var client = try server.connect();
+    defer client.close();
+    try client.send("GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
+    try testing.expectEqual(large, try client.bodyLength());
+}
+
+test "a server that stops answers the open requests and refuses new ones" {
+    var server: TestServer = undefined;
+    try server.start(.{ .shutdown_grace = .fromSeconds(30) });
+    defer server.stop();
+    var held: Held = try .start(&server);
+    defer held.client.close();
+    {
+        defer held.finish();
+        _ = std.os.linux.shutdown(server.listener.socket.handle, std.os.linux.SHUT.RDWR);
+        try Io.sleep(testing.io, .fromMilliseconds(500), .awake);
+        try testing.expectError(error.ConnectionRefused, server.connect());
+    }
+    const answer = try held.client.readAll();
+    defer testing.allocator.free(answer);
+    try testing.expect(std.mem.startsWith(u8, answer, "HTTP/1.1 200 OK\r\n"));
+    try testing.expectEqual(1, count(answer, "connection: close\r\n"));
+}
+
+test "a server that stops does not wait for ever for a client" {
+    var server: TestServer = undefined;
+    try server.start(.{ .shutdown_grace = .fromMilliseconds(200) });
+    try enlargePage(&server);
+    var client = try server.connect();
+    defer client.close();
+    try client.send("GET / HTTP/1.1\r\n\r\n");
+    // The answer has begun, and cannot end while nobody reads it.
+    var first: [1]u8 = undefined;
+    var reader = client.stream.reader(testing.io, &.{});
+    try reader.interface.readSliceAll(&first);
+    const start = Io.Clock.now(.awake, testing.io);
+    server.stop();
+    const elapsed = start.durationTo(Io.Clock.now(.awake, testing.io)).toMilliseconds();
+    try testing.expect(elapsed >= 150 and elapsed < 5000);
 }

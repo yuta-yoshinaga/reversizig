@@ -73,6 +73,9 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 
 - セッションはメモリに保存し、ゲーム Cookie から再開します
 - 古い形式 1 の Cookie は読み込みません
+- 1 MiB を超える要求には 413 を返します (Go 版は空の結果を 200 で返します)
+- 同時接続は 512 本までです
+- 接続の時間制限が一部異なります。本文の受信はヘッダーがそろってから 30 秒まで (Go 版はヘッダーと本文を合わせて 30 秒)、送信は応答を書き始めてから 60 秒までです。本文が時間内に届かないと 408 を返します
 - `/version` は環境変数 `RENDER_GIT_COMMIT` の値を返します。ないときは `unknown` です
 - 同時に進める対局の処理数を CPU の数で制限します
 - `para` の JSON 項目名は大文字と小文字を区別し、値が `null` の項目は受け付けません。画面はこのような値を送りません
@@ -97,6 +100,7 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 | `zig build test` | ドメインなどの単体試験 |
 | `zig build test-web` | HTTP 境界の試験 |
 | `zig build test-golden` | Go 版の正解データとの照合 |
+| `scripts/coverage.sh` | 単体試験の行カバレッジを計測し、80% 未満なら失敗 (Docker が必要) |
 | `scripts/shared-page.sh check` | 共通画面の複製を確認 |
 | `scripts/hooks-test.sh` | 共有フックの試験 |
 | `scripts/smoke-image.sh reversizig` | Docker イメージを確認 |

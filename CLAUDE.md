@@ -14,6 +14,7 @@ Use Zig 0.17.1 and the standard library only. Download the Linux x86_64 tarball 
 - `zig build test` runs unit tests.
 - `zig build test-web` runs HTTP boundary tests.
 - `zig build test-golden` compares behavior with the Go golden records.
+- `scripts/coverage.sh` measures unit test line coverage and fails below 80%; it needs Docker.
 - `scripts/hooks-test.sh` runs the shared hook tests.
 - `scripts/verify-deploy.sh <base-url> <commit-sha>` waits for production to run the expected commit or one with the same site files.
 - `.claude/receipt-check.sh` runs formatting, build, and all tests.
@@ -24,15 +25,17 @@ Use Zig 0.17.1 and the standard library only. Download the Linux x86_64 tarball 
 
 `src/domain/` contains the board, rules, CPU, and game state. `src/usecase/` runs game operations. `src/adapter/` translates requests and builds replies. `src/infrastructure/` serves HTTP routes, assets, sessions, and cookies. `src/web.zig` defines the HTTP boundary.
 
+Agent rules are in `.agents/rules/` and `.claude/rules/zig.md`. Agent skills are in `.claude/skills/`, including `land-pr` and `mutation-proof`.
+
 The session store is in memory. After a restart, the game is restored from the browser's game cookie. Keep dependencies pointed inward: infrastructure to adapter to usecase to domain.
 
 The authoritative page and server contract is [reversigo's `docs/page-server-contract.md`](https://github.com/yuta-yoshinaga/reversigo/blob/develop/docs/page-server-contract.md).
 
 `public/` is a copy of the shared page. Do not edit it here. Make page changes in reversigo, then sync the shared page using `scripts/shared-page.sh`.
 
-`tests/golden/` records the behavior of reversigo v1.9.3 (102 games, 8,092 steps, made by `tests/golden/generate.sh`). Do not change expected results to match an implementation. Keep `tests/golden.zig` and `tests/golden/` unchanged. Coverage has not been measured.
+`tests/golden/` records the behavior of reversigo v1.9.3 (102 games, 8,092 steps, made by `tests/golden/generate.sh`). Do not change expected results to match an implementation. Keep `tests/golden.zig` and `tests/golden/` unchanged. The CI Coverage job requires at least 80% line coverage; `scripts/coverage.sh` excludes test lines and `src/main.zig` from measurement.
 
-Zig's version is not updated by Renovate, so manually keep the version and SHA-256 in `Dockerfile` and `ci.yml`, and the version in `README.md` and `CLAUDE.md`, in sync.
+Zig's version is not updated by Renovate, so manually keep the version and SHA-256 in `Dockerfile` and both Zig-installing jobs in `ci.yml`, and the version in `README.md` and `CLAUDE.md`, in sync.
 
 ## Shared hooks
 

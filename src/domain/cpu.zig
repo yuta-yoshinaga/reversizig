@@ -73,6 +73,23 @@ pub fn choose(board: *const Board, level: Level, color: Color, budget: i64, pick
 
 const testing = @import("std").testing;
 
+fn position(black: []const Point, white: []const Point) !Board {
+    var board = try Board.init(8);
+    for (0..8) |y| for (0..8) |x| {
+        try board.setForcibly(null, .{ .y = @intCast(y), .x = @intCast(x) });
+    };
+    for (black) |point| try board.setForcibly(.black, point);
+    for (white) |point| try board.setForcibly(.white, point);
+    try board.play(.black, .{ .y = 5, .x = 3 });
+    return board;
+}
+
+fn expectNormal(board: *const Board, legal: []const Point, expected: Point) !void {
+    try testing.expectEqualSlices(Point, legal, board.legalMoves(.black));
+    var fixed: Fixed = .{ .value = 0 };
+    try testing.expectEqual(expected, choose(board, .normal, .black, 1, fixed.picker()).?);
+}
+
 /// Picks a fixed index and records the sizes of the lists it picked from.
 const Fixed = struct {
     value: usize,
@@ -150,4 +167,24 @@ test "stronger levels pick from the search candidates after the initial pick" {
     const selected = choose(&board, .strong, .black, 100_000, fixed.picker()).?;
     try testing.expect(board.mark(.black, selected) != .none);
     try fixed.expectCalls(&.{ 4, 4 });
+}
+
+test "normal_takes_a_corner_rather_than_more_stones" {
+    const board = try position(&.{ .{ .y = 0, .x = 2 }, .{ .y = 2, .x = 6 } }, &.{ .{ .y = 0, .x = 1 }, .{ .y = 2, .x = 4 }, .{ .y = 2, .x = 5 } });
+    try expectNormal(&board, &.{ .{ .y = 0, .x = 0 }, .{ .y = 2, .x = 3 } }, .{ .y = 0, .x = 0 });
+}
+
+test "normal_takes_an_edge_rather_than_more_stones" {
+    const board = try position(&.{ .{ .y = 0, .x = 5 }, .{ .y = 2, .x = 6 } }, &.{ .{ .y = 0, .x = 4 }, .{ .y = 2, .x = 4 }, .{ .y = 2, .x = 5 } });
+    try expectNormal(&board, &.{ .{ .y = 0, .x = 3 }, .{ .y = 2, .x = 3 } }, .{ .y = 0, .x = 3 });
+}
+
+test "normal_leaves_the_square_next_to_a_corner_for_an_inner_one" {
+    const board = try position(&.{ .{ .y = 0, .x = 4 }, .{ .y = 2, .x = 6 } }, &.{ .{ .y = 0, .x = 2 }, .{ .y = 0, .x = 3 }, .{ .y = 2, .x = 5 } });
+    try expectNormal(&board, &.{ .{ .y = 0, .x = 1 }, .{ .y = 2, .x = 4 } }, .{ .y = 2, .x = 4 });
+}
+
+test "normal_plays_next_to_a_corner_when_nothing_else_is_legal" {
+    const board = try position(&.{.{ .y = 0, .x = 3 }}, &.{ .{ .y = 0, .x = 2 }, .{ .y = 7, .x = 7 } });
+    try expectNormal(&board, &.{.{ .y = 0, .x = 1 }}, .{ .y = 0, .x = 1 });
 }
