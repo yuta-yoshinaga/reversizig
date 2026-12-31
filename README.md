@@ -1,0 +1,89 @@
+# ReversiZig
+
+ブラウザで遊べるリバーシです。ルールの判定と CPU の思考は、Zig で書いたサーバーが行います。
+
+## できること
+
+- CPU との対戦（弱い・普通・やや強い・強い、先手か後手を選択）と、1 台での二人対戦
+- 6×6 から 20×20 までの盤
+- 置ける場所と、裏返せる石の数の表示（アシストモード）
+- 直前に置かれた石の印と、CPU の強さごとの戦績（最後まで打った対局だけを数えます）
+- 待った（1 手戻す。CPU との対局では自分の番まで戻ります。使った対局は戦績に数えません）
+- 棋譜の表示
+- ゲームの速さの変更と、終了アニメーションの切り替え
+- キーボードでの操作。盤の上では矢印キーで動き、Enter で石を置きます
+- 石、マス、枠線の色と、17 種類のテーマの変更
+- 対局の再開。同じブラウザならページを再読み込みしても続きから遊べます
+
+設定と戦績はブラウザに保存されます。アシストモード、ゲームスピード、ゲーム終了アニメ、テーマ、色は、対局を続けたまま変えられます。ほかの設定を変えると、確認のあとで新しい対局が始まります。
+
+## 動かし方
+
+### Zig で動かす
+
+Zig 0.17.1 が必要です。リポジトリの直下でサーバーを起動します。
+
+```sh
+PORT=8080 zig build run
+```
+
+<http://localhost:8080/> を開きます。`public/` を読み込むため、リポジトリの直下で実行してください。`PORT` を省略すると 80 番ポートを使います。
+
+### Docker で動かす
+
+```sh
+docker build -t reversizig .
+docker run --rm -p 8080:8080 reversizig
+```
+
+## 仕組み
+
+ブラウザは、押されたマスの座標をサーバーに送ります。サーバーは石を置けるかを判定し、CPU の手まで進めて、描画の指示を JSON で返します。対局はメモリ上のセッションに保存されます。セッションは最後の利用から 24 時間で期限切れになり、最大 10,000 件まで保持します。セッションが失われたときは、Cookie に保存した対局から作り直します。
+
+サーバーは次のように構成しています。
+
+| 場所 | 役割 |
+|---|---|
+| `src/main.zig` | 起動処理と HTTP サーバーの待ち受け |
+| `src/domain/` | リバーシのルール、CPU、対局の状態 |
+| `src/usecase/` | 対局操作のユースケース |
+| `src/adapter/` | リクエストの解釈と応答の組み立て |
+| `src/infrastructure/` | HTTP ルート、Cookie、セッション、静的ファイル |
+| `public/` | 画面（HTML、CSS、JavaScript） |
+
+画面の `public/` は reversigo の共通画面です。`scripts/shared-page.sh check` で複製を確認できます。画面を直すときは reversigo 側を直してください。
+
+### Go 版との違い
+
+- セッションはメモリに保存し、ゲーム Cookie から再開します
+- 形式 2 のゲーム Cookie を読み込みます
+- `/version` は `unknown` を返します
+- 同時に進める対局の処理数を CPU の数で制限します
+- `para` の JSON 項目名は大文字と小文字を区別し、`null` は受け付けません
+
+## ほかの言語の版
+
+同じリバーシを、ほかの言語でも作っています。
+
+[Go](https://github.com/yuta-yoshinaga/reversigo) ／ [Rust](https://github.com/yuta-yoshinaga/reversirust) ／ [Ruby](https://github.com/yuta-yoshinaga/reversiruby) ／ [PHP](https://github.com/yuta-yoshinaga/reversiphp) ／ [Python](https://github.com/yuta-yoshinaga/ReversiPython) ／ [Java](https://github.com/yuta-yoshinaga/reversijava) ／ [Java（Spring Boot）](https://github.com/yuta-yoshinaga/reversispring) ／ [Node.js](https://github.com/yuta-yoshinaga/reversinodejs) ／ [ASP.NET Core](https://github.com/yuta-yoshinaga/ReversiAspDotNetCore)
+
+黒、白、青、赤の 4 色で遊ぶ版もあります。
+
+[4 色の Java](https://github.com/yuta-yoshinaga/reversi4colorjava) ／ [4 色の PHP](https://github.com/yuta-yoshinaga/reversi4colorphp)
+
+どの版も、共通の画面を使っています。
+
+## 開発
+
+| コマンド | 内容 |
+|---|---|
+| `./.claude/receipt-check.sh` | 整形、ビルド、全試験 |
+| `zig build test` | ドメインなどの単体試験 |
+| `zig build test-web` | HTTP 境界の試験 |
+| `zig build test-golden` | Go 版の正解データとの照合 |
+| `scripts/shared-page.sh check` | 共通画面の複製を確認 |
+| `scripts/smoke-image.sh reversizig` | Docker イメージを確認 |
+
+## ライセンス
+
+[MIT](LICENSE)
