@@ -419,9 +419,15 @@ test "cpu_result_excludes_undone_games_from_tracking" {
         result = event;
     };
     try t.expect(result != null);
+    try t.expectEqual(Color.black, result.?.game_result.winner);
     try t.expectEqual(@as(?Color, null), result.?.game_result.player);
     try t.expectEqual(@as(?Level, null), result.?.game_result.level);
-    try t.expect(hasDialog(events.list.items, "ゲーム終了", "\n待ったを使ったので、戦績には数えません。"));
+    const text = try std.fmt.allocPrint(
+        arena.allocator(),
+        "プレイヤー1 = {d} プレイヤー2 = {d}\nあなたの勝ちです。\n待ったを使ったので、戦績には数えません。",
+        .{ game.board.stoneCount(.black), game.board.stoneCount(.white) },
+    );
+    try t.expect(hasExactDialog(events.list.items, "ゲーム終了", text));
 
     events.list.clearRetainingCapacity();
     const point2 = try prepareFinalMove(&game, .{ .mode = .cpu, .size = 6, .player = .black, .end_anim = false });
@@ -446,16 +452,19 @@ test "pass_dialog_text_matches_each_mode" {
     game.setting_value.mode = .cpu;
     game.turn = .black;
     try game.showPass(&events, .black);
-    try t.expect(hasDialog(events.list.items, "", "あなたはパスです。"));
+    try t.expectEqual(1, events.list.items.len);
+    try t.expect(hasExactDialog(events.list.items, "", "あなたはパスです。"));
     try t.expectEqual(Color.black, game.turn);
     events.list.clearRetainingCapacity();
     try game.showPass(&events, .white);
-    try t.expect(hasDialog(events.list.items, "", "CPUはパスです。"));
+    try t.expectEqual(1, events.list.items.len);
+    try t.expect(hasExactDialog(events.list.items, "", "CPUはパスです。"));
     try t.expectEqual(Color.black, game.turn);
     events.list.clearRetainingCapacity();
     game.setting_value.mode = .two_players;
     try game.showPass(&events, .white);
-    try t.expect(hasDialog(events.list.items, "", "プレイヤー2はパスです。"));
+    try t.expectEqual(1, events.list.items.len);
+    try t.expect(hasExactDialog(events.list.items, "", "プレイヤー2はパスです。"));
     try t.expectEqual(Color.black, game.turn);
 }
 
