@@ -59,15 +59,33 @@ pub fn Interactor(comptime Presenter: type) type {
 
 test "commands_forward_events_and_invalid_settings_leave_game_alone" {
     const std = @import("std");
-    const cpu = @import("../domain/cpu.zig");
-    const P = @import("../adapter/presenter.zig").Presenter;
+    const Capture = struct {
+        calls: *usize,
+        fn output(self: @This(), _: []const @import("../domain/event.zig").Event) ![]const u8 {
+            self.calls.* += 1;
+            return "ok";
+        }
+        fn unknown(_: @This()) ![]const u8 {
+            return "unknown";
+        }
+    };
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    var game = Game.init(.{ .context = undefined, .pickFn = undefined });
+    var context: usize = 0;
+    var game = Game.init(.{ .context = &context, .pickFn = struct {
+        fn pick(_: *anyopaque, _: usize) usize {
+            return 0;
+        }
+    }.pick });
     var events = @import("../domain/event.zig").Events.init(arena.allocator());
-    var interactor = Interactor(P).init(&game, P{ .arena = arena.allocator() }, &events);
+    var calls: usize = 0;
+    var interactor = Interactor(Capture).init(&game, .{ .calls = &calls }, &events);
+    try std.testing.expectEqualStrings("ok", try interactor.setSetting(.{}));
+    const before = interactor.game.setting().size;
     try std.testing.expectError(error.InvalidSize, interactor.setSetting(.{ .size = 21 }));
-    _ = cpu;
+    try std.testing.expectEqual(before, interactor.game.setting().size);
+    try std.testing.expectEqualStrings("unknown", try interactor.unknown());
+    try std.testing.expectEqual(@as(usize, 1), calls);
 }
 
 test "resume_reset_redraw_play_and_undo_forward_their_events" {
