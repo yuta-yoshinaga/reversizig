@@ -1,0 +1,175 @@
+package web
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/yuta-yoshinaga/reversigo/internal/domain"
+)
+
+type goldenStep struct {
+	Form        string `json:"form"`
+	DropSession bool   `json:"drop_session,omitempty"` // send the command without the session cookie
+	Status      int    `json:"status"`
+	Body        string `json:"body"`   // the start of the SHA-256 of the reply
+	Cookie      string `json:"cookie"` // the same for the Set-Cookie line of the game, empty without one
+}
+
+type goldenGame struct {
+	Name  string       `json:"name"`
+	Seed  uint64       `json:"seed"`
+	Steps []goldenStep `json:"steps"`
+}
+
+type recorder struct {
+	t       *testing.T
+	handler http.Handler
+	cookies map[string]string
+	game    *goldenGame
+	choice  uint64
+	body    string
+}
+
+func (r *recorder) choose(n int) int {
+	r.choice = r.choice*6364136223846793005 + 1442695040888963407
+	return int((r.choice >> 33) % uint64(n))
+}
+
+func (r *recorder) send(form url.Values, drop bool) {
+	if drop {
+		delete(r.cookies, sessionName)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/FrontController", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for name, value := range r.cookies {
+		request.AddCookie(&http.Cookie{Name: name, Value: value})
+	}
+	response := httptest.NewRecorder()
+	r.handler.ServeHTTP(response, request)
+	step := goldenStep{Form: form.Encode(), DropSession: drop, Status: response.Code}
+	r.body = response.Body.String()
+	step.Body = digest(r.body)
+	for _, line := range response.Header().Values("Set-Cookie") {
+		if strings.HasPrefix(line, gameCookieName+"=") {
+			step.Cookie = digest(line)
+		}
+	}
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.MaxAge < 0 {
+			delete(r.cookies, cookie.Name)
+		} else {
+			r.cookies[cookie.Name] = cookie.Value
+		}
+	}
+	r.game.Steps = append(r.game.Steps, step)
+}
+
+func (r *recorder) legalMove() (y, x int, ok bool) {
+	value, found := r.cookies[gameCookieName]
+	if !found {
+		return 0, 0, false
+	}
+	state := domain.PickState
+	game, err := decodeGame(value)
+	domain.PickState = state
+	if err != nil {
+		r.t.Fatalf("%s: %v", r.game.Name, err)
+	}
+	color := game.GetmCurColor()
+	point := game.Reversi.GetPoint(color, r.choose(game.Reversi.GetPointCnt(color)))
+	return point.GetY(), point.GetX(), true
+}
+
+func digest(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return fmt.Sprintf("%x", sum[:8])
+}
+
+func command(name string) url.Values { return url.Values{"func": {name}} }
+
+func TestGenerateGolden(t *testing.T) {
+	file, err := os.Create(os.Getenv("GOLDEN_OUT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoder := json.NewEncoder(file)
+	encoder.SetEscapeHTML(false)
+	seed := uint64(0)
+	record := func(s domain.ReversiSetting, plain bool) {
+		seed++
+		app, err := NewReversiWeb("../../../public", t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		game := &goldenGame{Name: fmt.Sprintf("mode%d-type%d-player%d-size%d-assist%d-speed%d-anim%d-%d", s.Mode, s.Type, s.Player, s.MasuCnt, s.Assist, s.GameSpd, s.EndAnim, seed), Seed: seed}
+		r := &recorder{t: t, handler: app.Handler(), cookies: map[string]string{}, game: game, choice: seed + 1000}
+		domain.PickState = seed
+		apply := func(name string) {
+			para, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.send(url.Values{"func": {name}, "para": {string(para)}}, false)
+		}
+		apply("setSetting")
+		for {
+			y, x, ok := r.legalMove()
+			if !ok {
+				break
+			}
+			r.send(move(y, x), r.choose(8) == 0)
+			if plain {
+				continue
+			}
+			switch r.choose(14) {
+			case 0, 1:
+				r.send(command("undo"), r.choose(2) == 0)
+			case 2:
+				r.send(command("redraw"), r.choose(2) == 0)
+			case 3:
+				r.send(move(s.MasuCnt/2, s.MasuCnt/2), false) // never empty
+			case 4:
+				s.Assist, s.GameSpd, s.EndAnim = r.choose(2), r.choose(3), r.choose(2)
+				apply("resume")
+			}
+		}
+		for _, name := range []string{"redraw", "undo"} {
+			r.send(command(name), false)
+		}
+		r.send(move(0, 0), false)
+		apply("resume")
+		r.send(command("reset"), false)
+		if err := encoder.Encode(game); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, size := range []int{6, 7, 8, 10, 16, 20} {
+		for level := 0; level <= 3; level++ {
+			for player := 1; player <= 2; player++ {
+				repeat := 1
+				if size <= 8 {
+					repeat = 3
+				}
+				for i := range repeat {
+					s := *domain.NewReversiSetting()
+					s.Type, s.Player, s.MasuCnt = level, player, size
+					s.Assist, s.GameSpd, s.EndAnim = (i+player)%2, (i+level)%3, (i+level+1)%2
+					record(s, i == 0)
+				}
+			}
+		}
+		s := *domain.NewReversiSetting()
+		s.Mode, s.MasuCnt = domain.DEF_MODE_TWO, size
+		record(s, false)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
