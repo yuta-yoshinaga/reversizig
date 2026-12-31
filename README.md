@@ -1,6 +1,14 @@
 # ReversiZig
 
+[![CI](https://github.com/yuta-yoshinaga/reversizig/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/yuta-yoshinaga/reversizig/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/yuta-yoshinaga/reversizig)](https://github.com/yuta-yoshinaga/reversizig/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 ブラウザで遊べるリバーシです。ルールの判定と CPU の思考は、Zig で書いたサーバーが行います。
+
+**[遊んでみる](https://reversizig.onrender.com/)**（しばらくアクセスがないとサーバーが止まるため、最初の表示に時間がかかることがあります。サーバーが止まっても、同じブラウザなら続きから遊べます）
+
+<img src="docs/images/board.png" alt="対局中の画面" width="480">
 
 ## できること
 
@@ -90,6 +98,7 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 | `zig build test-web` | HTTP 境界の試験 |
 | `zig build test-golden` | Go 版の正解データとの照合 |
 | `scripts/shared-page.sh check` | 共通画面の複製を確認 |
+| `scripts/hooks-test.sh` | 共有フックの試験 |
 | `scripts/smoke-image.sh reversizig` | Docker イメージを確認 |
 
 ## ライセンス
