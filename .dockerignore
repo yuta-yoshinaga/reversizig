@@ -1,0 +1,8 @@
+.zig-cache
+zig-out
+.git
+tests
+.claude
+.agents
+docs
+*.md
