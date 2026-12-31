@@ -1,0 +1,353 @@
+//! Allocation-free game state and event-producing commands.
+const std = @import("std");
+const board_mod = @import("board.zig");
+const Board = board_mod.Board;
+const Point = board_mod.Point;
+const Mark = board_mod.Mark;
+const Color = @import("color.zig").Color;
+const settings = @import("setting.zig");
+const Setting = settings.Setting;
+const Mode = settings.Mode;
+const Level = settings.Level;
+const Events = @import("event.zig").Events;
+const Event = @import("event.zig").Event;
+const cpu = @import("cpu.zig");
+const search = @import("search.zig");
+
+/// One stone that was placed.
+pub const Move = struct { color: Color, point: Point };
+
+/// Game state. Commands write events to the supplied collection.
+pub const Game = struct {
+    board: Board,
+    setting_value: Setting = .{},
+    turn: Color = .black,
+    move_list: [400]Move = undefined,
+    move_count: usize = 0,
+    ended_value: bool = false,
+    undone_value: bool = false,
+    picker: cpu.Picker,
+
+    /// Creates an initial game without events.
+    pub fn init(picker: cpu.Picker) Game {
+        return .{ .board = Board.init(8) catch unreachable, .picker = picker };
+    }
+
+    /// Rebuilds an unfinished game from move points.
+    pub fn replay(value: Setting, points: []const Point, was_undone: bool, picker: cpu.Picker) error{ InvalidSize, IllegalMove, CpuToMove, GameOver }!Game {
+        try value.validate();
+        var game = Game{ .board = try Board.init(value.size), .setting_value = value, .picker = picker };
+        for (points, 0..) |point, index| {
+            const color = game.colorToMove(game.turn);
+            if (game.board.mark(color, point) == .none or index >= game.move_list.len) return error.IllegalMove;
+            game.place(color, point);
+            game.turn = color.opponent();
+        }
+        game.turn = game.colorToMove(game.turn);
+        if (value.mode == .cpu and game.turn != value.player) return error.CpuToMove;
+        if (!game.canMove(game.turn)) return error.GameOver;
+        game.undone_value = was_undone;
+        return game;
+    }
+
+    /// Current settings.
+    pub fn setting(self: *const Game) Setting {
+        return self.setting_value;
+    }
+    /// Recorded moves.
+    pub fn moves(self: *const Game) []const Move {
+        return self.move_list[0..self.move_count];
+    }
+    /// Whether an undo occurred.
+    pub fn undone(self: *const Game) bool {
+        return self.undone_value;
+    }
+    /// Whether the result was announced.
+    pub fn ended(self: *const Game) bool {
+        return self.ended_value;
+    }
+
+    /// Starts a game with the supplied settings.
+    pub fn start(self: *Game, out: *Events, value: Setting) error{ InvalidSize, OutOfMemory }!void {
+        try value.validate();
+        self.setting_value = value;
+        try self.reset(out);
+    }
+
+    /// Resets and draws the current game.
+    pub fn reset(self: *Game, out: *Events) error{OutOfMemory}!void {
+        self.board = Board.init(self.setting_value.size) catch unreachable;
+        self.move_count = 0;
+        self.ended_value = false;
+        self.undone_value = false;
+        self.turn = if (self.setting_value.mode == .cpu) self.setting_value.player else .black;
+        if (self.turn == .white) {
+            const legal = self.board.legalMoves(.black);
+            self.place(.black, legal[self.picker.pick(legal.len)]);
+        }
+        try self.drawGame(out, self.setting_value.assist);
+    }
+
+    /// Continues a compatible unfinished game.
+    pub fn continueWith(self: *Game, out: *Events, value: Setting) error{OutOfMemory}!bool {
+        const old = self.setting_value;
+        if (self.ended_value or old.mode != value.mode or old.level != value.level or old.player != value.player or old.size != value.size) return false;
+        self.setting_value = value;
+        try self.redraw(out);
+        return true;
+    }
+
+    /// Redraws the board and, when ended, the result.
+    pub fn redraw(self: *Game, out: *Events) error{OutOfMemory}!void {
+        if (self.ended_value) {
+            try self.drawGame(out, false);
+            try self.showResult(out);
+        } else try self.drawGame(out, self.setting_value.assist);
+    }
+
+    /// Plays a move for the current player and any CPU replies.
+    pub fn play(self: *Game, out: *Events, y: i64, x: i64) error{OutOfMemory}!void {
+        if (!self.ended_value) {
+            if (y >= 0 and x >= 0 and y < self.board.size() and x < self.board.size() and self.board.mark(self.turn, .{ .y = @intCast(y), .x = @intCast(x) }) != .none) {
+                try self.playLegal(out, .{ .y = @intCast(y), .x = @intCast(x) });
+            } else try self.message(out, "エラー", "そのマスには置けません。");
+        }
+        try self.showMoves(out);
+    }
+
+    /// Takes back the most recent player turn and redraws.
+    pub fn undo(self: *Game, out: *Events) error{OutOfMemory}!void {
+        if (self.movesToKeep()) |keep| {
+            var points: [400]Point = undefined;
+            for (self.move_list[0..keep], 0..) |move, i| points[i] = move.point;
+            const old_moves = self.move_list;
+            const old_count = self.move_count;
+            self.board = Board.init(self.setting_value.size) catch unreachable;
+            self.move_count = 0;
+            var turn: Color = .black;
+            for (points[0..keep]) |point| {
+                turn = self.colorToMove(turn);
+                self.place(turn, point);
+                turn = turn.opponent();
+            }
+            self.turn = self.colorToMove(turn);
+            _ = old_moves;
+            _ = old_count;
+            self.undone_value = true;
+        }
+        try self.redraw(out);
+    }
+
+    fn playLegal(self: *Game, out: *Events, point: Point) error{OutOfMemory}!void {
+        self.place(self.turn, point);
+        if (self.setting_value.assist) try self.drawAll(out, false);
+        try self.showMove(out, point);
+        const other = self.turn.opponent();
+        var cpu_moves = false;
+        if (self.isOver()) try self.end(out) else if (!self.canMove(other)) {
+            try self.showPass(out, other);
+            if (self.setting_value.assist) try self.drawAll(out, true);
+        } else if (self.setting_value.mode == .cpu) cpu_moves = true else {
+            self.turn = other;
+            if (self.setting_value.assist) try self.drawAll(out, true);
+            try self.drawChanges(out);
+        }
+        try out.append(.{ .wait = if (cpu_moves) self.setting_value.playCpuInterval() else 0 });
+        if (cpu_moves) try self.playCpu(out, other);
+    }
+
+    fn playCpu(self: *Game, out: *Events, color: Color) error{OutOfMemory}!void {
+        var number: usize = 0;
+        while (true) : (number += 1) {
+            const point = cpu.choose(&self.board, self.setting_value.level, color, search.cpuBudget(number), self.picker) orelse return;
+            self.place(color, point);
+            try self.showMove(out, point);
+            if (self.setting_value.assist) try self.drawAll(out, true);
+            if (self.isOver()) {
+                try self.end(out);
+                return;
+            }
+            if (self.canMove(self.turn)) return;
+            try self.showPass(out, self.turn);
+        }
+    }
+
+    fn end(self: *Game, out: *Events) error{OutOfMemory}!void {
+        self.ended_value = true;
+        if (self.setting_value.end_anim) try self.animateEnd(out);
+        try out.append(.{ .wait = 0 });
+        try self.showResult(out);
+        if (self.setting_value.end_anim) try self.showTurnAndScore(out);
+    }
+
+    fn animateEnd(self: *Game, out: *Events) error{OutOfMemory}!void {
+        var black = self.board.stoneCount(.black);
+        var white = self.board.stoneCount(.white);
+        try out.append(.{ .turn_message = "" });
+        try out.append(.{ .status_message = "" });
+        try out.append(.{ .wait = self.setting_value.end_interval });
+        for (0..self.board.size()) |y| for (0..self.board.size()) |x| self.replace(null, .{ .y = @intCast(y), .x = @intCast(x) });
+        try self.drawAll(out, false);
+        try self.showLastMove(out);
+        const last = self.board.size() - 1;
+        for (0..self.board.size()) |y| for (0..self.board.size()) |x| {
+            if (black == 0 and white == 0) break;
+            const point: Point = .{ .y = @intCast(y), .x = @intCast(x) };
+            if (black > 0) {
+                black -= 1;
+                self.replace(.black, point);
+                try self.draw(out, point);
+            }
+            if (white > 0) {
+                white -= 1;
+                const mirrored = Point{ .y = last - point.y, .x = last - point.x };
+                self.replace(.white, mirrored);
+                try self.draw(out, mirrored);
+            }
+            try out.append(.{ .wait = self.setting_value.endDrawInterval() });
+        };
+    }
+
+    fn place(self: *Game, color: Color, point: Point) void {
+        std.debug.assert(self.move_count < self.move_list.len);
+        self.board.play(color, point) catch unreachable;
+        self.move_list[self.move_count] = .{ .color = color, .point = point };
+        self.move_count += 1;
+    }
+    fn replace(self: *Game, stone: ?Color, point: Point) void {
+        self.board.setForcibly(stone, point) catch unreachable;
+    }
+    fn canMove(self: *const Game, color: Color) bool {
+        return self.board.legalMoves(color).len != 0;
+    }
+    fn isOver(self: *const Game) bool {
+        return !self.canMove(.black) and !self.canMove(.white);
+    }
+    fn colorToMove(self: *const Game, color: Color) Color {
+        return if (self.canMove(color)) color else color.opponent();
+    }
+    fn movesToKeep(self: *const Game) ?usize {
+        if (self.ended_value) return null;
+        var i = self.move_count;
+        while (i > 0) {
+            i -= 1;
+            if (self.setting_value.mode == .two_players or self.move_list[i].color == self.turn) return i;
+        }
+        return null;
+    }
+    fn draw(self: *Game, out: *Events, point: Point) error{OutOfMemory}!void {
+        try out.append(.{ .draw_single = .{ .point = point, .stone = self.board.stone(point), .mark = self.board.mark(self.turn, point), .count = self.board.captureCount(self.turn, point) orelse 0 } });
+    }
+    fn drawAll(self: *Game, out: *Events, marks: bool) error{OutOfMemory}!void {
+        for (0..self.board.size()) |y| for (0..self.board.size()) |x| {
+            const point: Point = .{ .y = @intCast(y), .x = @intCast(x) };
+            if (marks) try self.draw(out, point) else try out.append(.{ .draw_single = .{ .point = point, .stone = self.board.stone(point), .mark = .none, .count = 0 } });
+        };
+    }
+    fn drawGame(self: *Game, out: *Events, assist: bool) error{OutOfMemory}!void {
+        try self.drawAll(out, true);
+        try self.drawAll(out, assist);
+        try self.showLastMove(out);
+        try self.showMoves(out);
+        try self.showTurnAndScore(out);
+    }
+    fn showMove(self: *Game, out: *Events, point: Point) error{OutOfMemory}!void {
+        try self.draw(out, point);
+        try self.showLastMove(out);
+        try self.drawChanges(out);
+    }
+    fn drawChanges(self: *Game, out: *Events) error{OutOfMemory}!void {
+        for (0..self.board.size()) |y| for (0..self.board.size()) |x| {
+            const p: Point = .{ .y = @intCast(y), .x = @intCast(x) };
+            if (self.board.stone(p) != self.board.oldStone(p)) {
+                try out.append(.{ .wait = self.setting_value.playDrawInterval() });
+                try self.draw(out, p);
+            }
+        };
+        try self.showTurnAndScore(out);
+    }
+    fn score(self: *const Game, out: *Events) error{OutOfMemory}![]const u8 {
+        return std.fmt.allocPrint(out.arena, "プレイヤー1 = {d} プレイヤー2 = {d}", .{ self.board.stoneCount(.black), self.board.stoneCount(.white) });
+    }
+    fn showTurnAndScore(self: *Game, out: *Events) error{OutOfMemory}!void {
+        const number: u8 = self.turn.number();
+        const msg = if (self.setting_value.mode == .cpu) try out.print("あなたはプレイヤー{d}です ", .{number}) else try out.print("プレイヤー{d}の番です ", .{number});
+        try out.append(.{ .turn_message = msg });
+        try out.append(.{ .status_message = try self.score(out) });
+    }
+    fn showLastMove(self: *Game, out: *Events) error{OutOfMemory}!void {
+        const sorted = self.ended_value and self.setting_value.end_anim;
+        try out.append(.{ .last_move = if (self.move_count == 0 or sorted) null else self.move_list[self.move_count - 1].point });
+    }
+    fn showMoves(self: *Game, out: *Events) error{OutOfMemory}!void {
+        var text: std.ArrayList(u8) = .empty;
+        for (self.moves(), 0..) |move, i| {
+            if (i > 0) try text.append(out.arena, ' ');
+            try text.append(out.arena, '0' + move.color.number());
+            try text.append(out.arena, 'a' + move.point.x);
+            const digits = try std.fmt.allocPrint(out.arena, "{d}", .{@as(u16, move.point.y) + 1});
+            try text.appendSlice(out.arena, digits);
+        }
+        try out.append(.{ .moves = .{ .text = text.items, .can_undo = self.movesToKeep() != null } });
+    }
+    fn showPass(self: *Game, out: *Events, color: Color) error{OutOfMemory}!void {
+        const text = if (self.setting_value.mode == .cpu and color == self.turn) "あなたはパスです。" else if (self.setting_value.mode == .cpu) "CPUはパスです。" else try out.print("プレイヤー{d}はパスです。", .{color.number()});
+        try self.message(out, "", text);
+    }
+    fn message(_: *Game, out: *Events, title: []const u8, text: []const u8) error{OutOfMemory}!void {
+        try out.append(.{ .dialog = .{ .title = title, .text = text } });
+    }
+    fn showResult(self: *Game, out: *Events) error{OutOfMemory}!void {
+        const black = self.board.stoneCount(.black);
+        const white = self.board.stoneCount(.white);
+        const winner: ?Color = if (black > white) .black else if (white > black) .white else null;
+        const against_cpu = self.setting_value.mode == .cpu;
+        var text: []const u8 = if (winner == null) "引き分けです。" else if (!against_cpu) try out.print("プレイヤー{d}の勝ちです。", .{winner.?.number()}) else if (winner.? == self.turn) "あなたの勝ちです。" else "あなたの負けです。";
+        if (against_cpu and self.undone_value) text = try std.fmt.allocPrint(out.arena, "{s}\n待ったを使ったので、戦績には数えません。", .{text});
+        try out.append(.{ .game_result = .{ .winner = winner, .player = if (against_cpu and !self.undone_value) self.turn else null, .level = if (against_cpu and !self.undone_value) self.setting_value.level else null } });
+        try self.message(out, "ゲーム終了", try std.fmt.allocPrint(out.arena, "{s}\n{s}", .{ try self.score(out), text }));
+    }
+};
+
+const FirstPicker = struct {
+    fn pick(_: *anyopaque, _: usize) usize {
+        return 0;
+    }
+};
+
+fn hasMoves(events: []const Event, expected: []const u8, can_undo: bool) bool {
+    for (events) |event| if (event == .moves and std.mem.eql(u8, event.moves.text, expected) and event.moves.can_undo == can_undo) return true;
+    return false;
+}
+
+test "moves_event_tracks_play_illegal_move_and_undo" {
+    var context: usize = 0;
+    var game = Game.init(.{ .context = &context, .pickFn = FirstPicker.pick });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var events = Events.init(arena.allocator());
+    try game.start(&events, .{ .mode = .two_players });
+    try std.testing.expect(hasMoves(events.list.items, "", false));
+    events.list.clearRetainingCapacity();
+    try game.play(&events, 2, 4);
+    try std.testing.expect(hasMoves(events.list.items, "1e3", true));
+    events.list.clearRetainingCapacity();
+    try game.play(&events, 2, 5);
+    try std.testing.expect(hasMoves(events.list.items, "1e3 2f3", true));
+    events.list.clearRetainingCapacity();
+    try game.play(&events, 0, 0);
+    try std.testing.expect(hasMoves(events.list.items, "1e3 2f3", true));
+    events.list.clearRetainingCapacity();
+    try game.undo(&events);
+    try std.testing.expect(hasMoves(events.list.items, "1e3", true));
+}
+
+test "replay_rejects_invalid_sequences_and_restores_valid_moves" {
+    var context: usize = 0;
+    const picker = cpu.Picker{ .context = &context, .pickFn = FirstPicker.pick };
+    try std.testing.expectError(error.IllegalMove, Game.replay(.{ .mode = .two_players }, &.{.{ .y = 0, .x = 0 }}, false, picker));
+    const restored = try Game.replay(.{ .mode = .two_players }, &.{.{ .y = 2, .x = 4 }}, false, picker);
+    try std.testing.expectEqualSlices(Move, &.{.{ .color = .black, .point = .{ .y = 2, .x = 4 } }}, restored.moves());
+    try std.testing.expectEqual(Color.white, restored.turn);
+    try std.testing.expectEqual(@as(usize, 1), restored.move_count);
+}

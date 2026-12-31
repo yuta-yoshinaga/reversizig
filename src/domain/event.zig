@@ -8,21 +8,47 @@ const Level = @import("setting.zig").Level;
 /// One page event.
 pub const Event = union(enum) {
     /// Draws a changed square.
-    draw_single: struct { point: Point, stone: ?Color, mark: Mark, count: u16 },
+    draw_single: struct {
+        /// Square to draw.
+        point: Point,
+        /// Stone on the square.
+        stone: ?Color,
+        /// Legal move marker.
+        mark: Mark,
+        /// Number of stones captured by the move.
+        count: u16,
+    },
     /// Displays whose turn it is.
     turn_message: []const u8,
     /// Displays game status.
     status_message: []const u8,
     /// Displays a dialog.
-    dialog: struct { title: []const u8, text: []const u8 },
+    dialog: struct {
+        /// Dialog title.
+        title: []const u8,
+        /// Dialog message.
+        text: []const u8,
+    },
     /// Waits before the next event.
     wait: i64,
     /// Identifies the last move.
     last_move: ?Point,
     /// Reports the game result.
-    game_result: struct { winner: ?Color, player: ?Color, level: ?Level },
+    game_result: struct {
+        /// Winning color, if any.
+        winner: ?Color,
+        /// Player color for tracked CPU games.
+        player: ?Color,
+        /// CPU level for tracked games.
+        level: ?Level,
+    },
     /// Reports move history availability.
-    moves: struct { text: []const u8, can_undo: bool },
+    moves: struct {
+        /// Formatted move sequence.
+        text: []const u8,
+        /// Whether undo can remove a move.
+        can_undo: bool,
+    },
 };
 /// Arena owned event list.
 pub const Events = struct {
@@ -32,6 +58,7 @@ pub const Events = struct {
     pub fn init(arena: std.mem.Allocator) Events {
         return .{ .arena = arena };
     }
+
     /// Appends an event.
     pub fn append(self: *Events, event: Event) !void {
         try self.list.append(self.arena, event);

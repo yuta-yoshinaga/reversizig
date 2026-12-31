@@ -270,6 +270,7 @@ test "only_moves_with_the_maximum_capture_count_are_best" {
     try t.expectEqual(@as(?u16, 2), b.captureCount(.black, .{ .y = 5, .x = 5 }));
     try t.expectEqual(Mark.best, b.mark(.black, .{ .y = 5, .x = 5 }));
     try t.expectEqual(Mark.best, b.mark(.black, .{ .y = 2, .x = 5 }));
+    try t.expectEqual(@as(?u16, 2), b.captureCount(.black, .{ .y = 2, .x = 5 }));
 }
 
 test "move_updates_old_board_and_white_legal_cache" {
@@ -278,6 +279,9 @@ test "move_updates_old_board_and_white_legal_cache" {
     try b.play(.black, .{ .y = 2, .x = 4 });
     const expected = [_]Point{ .{ .y = 2, .x = 3 }, .{ .y = 2, .x = 5 }, .{ .y = 4, .x = 5 } };
     try t.expectEqualSlices(Point, &expected, b.legalMoves(.white));
+    try t.expectEqual(Mark.best, b.mark(.white, .{ .y = 2, .x = 3 }));
+    try t.expectEqual(Mark.best, b.mark(.white, .{ .y = 2, .x = 5 }));
+    try t.expectEqual(Mark.best, b.mark(.white, .{ .y = 4, .x = 5 }));
     try t.expectEqual(@as(u16, 4), b.stoneCount(.black));
     try t.expectEqual(@as(u16, 1), b.stoneCount(.white));
     try t.expectEqual(@as(?Color, null), b.oldStone(.{ .y = 2, .x = 4 }));
@@ -322,5 +326,13 @@ test "check_edge_covers_each_corner_direction" {
         }
         try b.setForcibly(.black, .{ .y = @intCast(y), .x = @intCast(x) });
         try std.testing.expect(b.checkEdge(.black, case[0]));
+        try b.setForcibly(null, .{ .y = @intCast(y), .x = @intCast(x) });
+        const end_y = y;
+        const end_x = x;
+        const prev_y = end_y - case[1];
+        const prev_x = end_x - case[2];
+        try b.setForcibly(.black, .{ .y = @intCast(prev_y), .x = @intCast(prev_x) });
+        try b.setForcibly(.white, .{ .y = @intCast(end_y), .x = @intCast(end_x) });
+        try std.testing.expect(!b.checkEdge(.black, case[0]));
     }
 }

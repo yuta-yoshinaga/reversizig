@@ -19,6 +19,10 @@ pub const Speed = @import("domain/setting.zig").Speed;
 pub const Setting = @import("domain/setting.zig").Setting;
 /// Domain event.
 pub const Event = @import("domain/event.zig").Event;
+/// One recorded move.
+pub const Move = @import("domain/game.zig").Move;
+/// Game state and commands.
+pub const Game = @import("domain/game.zig").Game;
 /// Event collection backed by an arena.
 pub const Events = @import("domain/event.zig").Events;
 /// Deterministic index picker.
