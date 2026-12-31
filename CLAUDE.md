@@ -15,6 +15,7 @@ Use Zig 0.17.1 and the standard library only. Download the Linux x86_64 tarball 
 - `zig build test-web` runs HTTP boundary tests.
 - `zig build test-golden` compares behavior with the Go golden records.
 - `scripts/coverage.sh` measures unit test line coverage and fails below 80%; it needs Docker.
+- `scripts/api-docs.sh` builds the API documentation in `_site/`.
 - `scripts/hooks-test.sh` runs the shared hook tests.
 - `scripts/verify-deploy.sh <base-url> <commit-sha>` waits for production to run the expected commit or one with the same site files.
 - `.claude/receipt-check.sh` runs formatting, build, and all tests.
@@ -35,7 +36,9 @@ The authoritative page and server contract is [reversigo's `docs/page-server-con
 
 `tests/golden/` records the behavior of reversigo v1.9.3 (102 games, 8,092 steps, made by `tests/golden/generate.sh`). Do not change expected results to match an implementation. Keep `tests/golden.zig` and `tests/golden/` unchanged. The CI Coverage job requires at least 80% line coverage; `scripts/coverage.sh` excludes test lines and `src/main.zig` from measurement.
 
-Zig's version is not updated by Renovate, so manually keep the version and SHA-256 in `Dockerfile` and both Zig-installing jobs in `ci.yml`, and the version in `README.md` and `CLAUDE.md`, in sync.
+Zig's version is not updated by Renovate, so manually keep the version and SHA-256 in `Dockerfile`, both Zig-installing jobs in `ci.yml`, and the job in `api-docs.yml`, and the version in `README.md` and `CLAUDE.md`, in sync.
+
+`.github/workflows/api-docs.yml` builds documentation from the `///` and `//!` comments with Zig's standard documentation generator, and publishes it at https://yuta-yoshinaga.github.io/reversizig/ on every push to `develop`. A file or public declaration without a description fails the build.
 
 ## Shared hooks
 
