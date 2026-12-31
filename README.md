@@ -97,6 +97,7 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 | `zig build test` | ドメインなどの単体試験 |
 | `zig build test-web` | HTTP 境界の試験 |
 | `zig build test-golden` | Go 版の正解データとの照合 |
+| `scripts/coverage.sh` | 単体試験の行カバレッジを計測し、80% 未満なら失敗 (Docker が必要) |
 | `scripts/shared-page.sh check` | 共通画面の複製を確認 |
 | `scripts/hooks-test.sh` | 共有フックの試験 |
 | `scripts/smoke-image.sh reversizig` | Docker イメージを確認 |
