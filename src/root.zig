@@ -5,6 +5,8 @@ const std = @import("std");
 pub const domain = @import("domain.zig");
 /// Use case operations.
 pub const usecase = @import("usecase/interactor.zig");
+/// HTTP application boundary.
+pub const web = @import("web.zig");
 /// Boundary adapters.
 pub const adapter = struct {
     /// JSON presenter.
@@ -18,4 +20,10 @@ test {
     std.testing.refAllDecls(@import("usecase/interactor.zig"));
     std.testing.refAllDecls(@import("adapter/presenter.zig"));
     std.testing.refAllDecls(@import("adapter/controller.zig"));
+    std.testing.refAllDecls(@import("web.zig"));
+    std.testing.refAllDecls(@import("infrastructure/web/app.zig"));
+    std.testing.refAllDecls(@import("infrastructure/web/assets.zig"));
+    std.testing.refAllDecls(@import("infrastructure/web/form.zig"));
+    std.testing.refAllDecls(@import("infrastructure/web/game_cookie.zig"));
+    std.testing.refAllDecls(@import("infrastructure/web/session.zig"));
 }
