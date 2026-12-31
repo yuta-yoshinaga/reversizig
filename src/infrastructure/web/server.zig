@@ -718,6 +718,8 @@ test "a server that stops answers the open requests and refuses new ones" {
 test "a server that stops does not wait for ever for a client" {
     var server: TestServer = undefined;
     try server.start(.{ .shutdown_grace = .fromMilliseconds(200) });
+    var running = true;
+    defer if (running) server.stop();
     try enlargePage(&server);
     var client = try server.connect();
     defer client.close();
@@ -727,6 +729,7 @@ test "a server that stops does not wait for ever for a client" {
     var reader = client.stream.reader(testing.io, &.{});
     try reader.interface.readSliceAll(&first);
     const start = Io.Clock.now(.awake, testing.io);
+    running = false;
     server.stop();
     const elapsed = start.durationTo(Io.Clock.now(.awake, testing.io)).toMilliseconds();
     try testing.expect(elapsed >= 150 and elapsed < 5000);
