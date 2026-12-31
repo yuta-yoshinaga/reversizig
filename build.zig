@@ -36,6 +36,7 @@ pub fn build(b: *std.Build) void {
     b.step("test", "Run unit tests").dependOn(&run_unit_tests.step);
 
     addImportedTestStep(b, "test-golden", "tests/golden.zig", target);
+    addImportedTestStep(b, "test-web", "tests/web.zig", target);
 }
 
 fn addImportedTestStep(
