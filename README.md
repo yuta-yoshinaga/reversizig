@@ -61,6 +61,8 @@ docker run --rm -p 8080:8080 reversizig
 
 画面の `public/` は reversigo v1.9.3 の複製です。違いは `index.html` の起動行と `og:image` のホストの 2 か所です。`scripts/shared-page.sh check` で確かめられます。画面を直すときは reversigo 側を直してください。
 
+コードの説明は [API ドキュメント](https://yuta-yoshinaga.github.io/reversizig/) で読めます。`develop` にマージするたびに更新されます。
+
 ### Go 版との一致
 
 `tests/golden/cpu_games.jsonl` には、Go 版の乱数を固定して記録した 102 局、8,092 手順を収録しています。`tests/golden.zig` が応答と Cookie を照合します。記録の作り直しには Go が必要です。
@@ -100,6 +102,7 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 | `zig build test` | ドメインなどの単体試験 |
 | `zig build test-web` | HTTP 境界の試験 |
 | `zig build test-golden` | Go 版の正解データとの照合 |
+| `scripts/api-docs.sh` | API ドキュメントを `_site/` に作成。説明のない公開項目があれば失敗 |
 | `scripts/coverage.sh` | 単体試験の行カバレッジを計測し、80% 未満なら失敗 (Docker が必要) |
 | `scripts/shared-page.sh check` | 共通画面の複製を確認 |
 | `scripts/hooks-test.sh` | 共有フックの試験 |

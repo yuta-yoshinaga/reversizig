@@ -1,3 +1,4 @@
+//! Starts the server.
 const std = @import("std");
 const reversizig = @import("reversizig");
 const server = reversizig.server;
