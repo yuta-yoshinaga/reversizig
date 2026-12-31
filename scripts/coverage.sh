@@ -29,7 +29,9 @@ def tests(path):
     """The lines of the tests, and of the helpers that follow `const testing`."""
     skip, inside, rest = set(), False, False
     for number, line in enumerate(path.read_text().splitlines(), 1):
-        inside = inside or line.startswith('test ')
+        if line.startswith('test '):
+            skip.add(number)
+            inside = line.endswith('{')
         rest = rest or line.startswith('const testing = ')
         if inside or rest: skip.add(number)
         if line == '}': inside = False
@@ -38,16 +40,21 @@ def tests(path):
 root = xml.parse(sys.argv[1]).getroot()
 base = pathlib.Path(root.findtext('sources/source'))
 total = hit = 0
+measured = set()
 for item in sorted(root.iter('class'), key=lambda c: c.get('filename')):
     path = base / item.get('filename')
     skip = tests(path)
     lines = {int(l.get('number')): int(l.get('hits')) > 0 for l in item.iter('line')}
     lines = {n: h for n, h in lines.items() if n not in skip}
     if not lines: continue
+    measured.add(str(path.relative_to(pathlib.Path.cwd())))
     total += len(lines); hit += sum(lines.values())
     missed = ' '.join(str(n) for n, h in sorted(lines.items()) if not h)
     print(f'{100 * sum(lines.values()) / len(lines):6.1f}%  {path.relative_to(pathlib.Path.cwd())}  {missed}')
-if total < 500: sys.exit(f'coverage: only {total} lines were measured')
+# Apart from main.zig, these only declare types or import the other files.
+empty = {'src/main.zig', 'src/web.zig', 'src/root.zig', 'src/domain.zig'}
+missing = {str(p) for p in pathlib.Path('src').rglob('*.zig')} - measured - empty
+if missing: sys.exit('coverage: not measured: ' + ' '.join(sorted(missing)))
 print(f'{100 * hit / total:6.1f}%  of {total} lines')
 if hit < 0.8 * total: sys.exit('coverage: below 80%')
 PY
