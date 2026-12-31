@@ -1,13 +1,6 @@
 //! Tolerant URL encoded form parsing.
 const std = @import("std");
-
-/// Parsed fields with the first value for each key retained.
-pub const Form = struct {
-    func: []const u8 = "",
-    para: ?[]const u8 = null,
-    y: ?[]const u8 = null,
-    x: ?[]const u8 = null,
-};
+const Form = @import("../../adapter/controller.zig").Form;
 
 fn hex(c: u8) ?u8 {
     return if (c >= '0' and c <= '9') c - '0' else if (c >= 'a' and c <= 'f') c - 'a' + 10 else if (c >= 'A' and c <= 'F') c - 'A' + 10 else null;
@@ -27,7 +20,7 @@ fn decode(allocator: std.mem.Allocator, input: []const u8) ![]const u8 {
     return out.items;
 }
 
-/// Parses only fields used by the controller.
+/// Parses only fields used by the controller. The first value of a name counts.
 pub fn parse(allocator: std.mem.Allocator, body: []const u8) !Form {
     var result = Form{};
     var has_func = false;

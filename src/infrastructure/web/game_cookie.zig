@@ -11,7 +11,11 @@ pub fn encode(allocator: std.mem.Allocator, game: *const domain.Game) ![]const u
         try moves.append(allocator, digits[movement.point.y]);
         try moves.append(allocator, digits[movement.point.x]);
     }
-    return std.fmt.allocPrint(allocator, "2.{d}.{d}.{d}.{d}.{d}.{d}.{d}.{d}.{s}", .{ @backingInt(setting.mode), @backingInt(setting.level), @backingInt(setting.player), @intFromBool(setting.assist), @backingInt(setting.speed), @intFromBool(setting.end_anim), setting.size, @intFromBool(game.undone()), moves.items });
+    return std.fmt.allocPrint(allocator, "2.{d}.{d}.{d}.{d}.{d}.{d}.{d}.{d}.{s}", .{
+        @backingInt(setting.mode),    @backingInt(setting.level),  @backingInt(setting.player),
+        @intFromBool(setting.assist), @backingInt(setting.speed),  @intFromBool(setting.end_anim),
+        setting.size,                 @intFromBool(game.undone()), moves.items,
+    });
 }
 
 /// Restores a saved game and rejects malformed or impossible moves.
@@ -33,7 +37,7 @@ pub fn decode(allocator: std.mem.Allocator, value: []const u8, picker: domain.Pi
     const level = std.enums.fromInt(domain.Level, level_n) orelse return error.InvalidCookie;
     const player = std.enums.fromInt(domain.Color, player_n) orelse return error.InvalidCookie;
     const speed = std.enums.fromInt(domain.Speed, speed_n) orelse return error.InvalidCookie;
-    if (assist_n > 1 or anim_n > 1 or undone_n > 1) return error.InvalidCookie;
+    if ((assist_n != 0 and assist_n != 1) or (anim_n != 0 and anim_n != 1) or (undone_n != 0 and undone_n != 1)) return error.InvalidCookie;
     const size = std.math.cast(u8, size_n) orelse return error.InvalidCookie;
     if (field[9].len % 2 != 0 or field[9].len / 2 > 400) return error.InvalidCookie;
     var points: std.ArrayList(domain.Point) = .empty;
@@ -77,4 +81,7 @@ test "cookie_round_trips_and_rejects_bad_state" {
     for ([_][]const u8{ "1.0.1.1.1.1.1.8.0.", "2.0.1.1.1.1.1.8.0.2z", "2.0.1.1.1.1.1.8.2." }) |invalid| {
         try testing.expectError(error.InvalidCookie, decode(arena.allocator(), invalid, picker));
     }
+    try testing.expectError(error.InvalidCookie, decode(arena.allocator(), "2.1.2.1.-1.1.1.8.0.", picker));
+    try testing.expectError(error.InvalidCookie, decode(arena.allocator(), "2.1.2.1.1.1.-1.8.0.", picker));
+    try testing.expectError(error.InvalidCookie, decode(arena.allocator(), "2.1.2.1.1.1.1.8.-1.", picker));
 }

@@ -11,12 +11,7 @@ pub const Presenter = struct {
     pub fn output(self: Presenter, events: []const Event) ![]const u8 {
         var allocating: std.Io.Writer.Allocating = .init(self.arena);
         const w = &allocating.writer;
-        try w.writeAll("{\"Auth\":\"[SUCCESS]\",\"Callbacks\":{\"Funcs\":[");
-        for (events, 0..) |event, i| {
-            if (i != 0) try w.writeByte(',');
-            try writeEvent(w, event);
-        }
-        try w.writeAll("]}}");
+        writeOutput(w, events) catch return error.OutOfMemory;
         return allocating.written();
     }
 
@@ -26,6 +21,15 @@ pub const Presenter = struct {
         return "{\"Auth\":\"\",\"Callbacks\":{\"Funcs\":[]}}";
     }
 };
+
+fn writeOutput(w: *std.Io.Writer, events: []const Event) error{WriteFailed}!void {
+    w.writeAll("{\"Auth\":\"[SUCCESS]\",\"Callbacks\":{\"Funcs\":[") catch return error.WriteFailed;
+    for (events, 0..) |event, i| {
+        if (i != 0) w.writeByte(',') catch return error.WriteFailed;
+        writeEvent(w, event) catch return error.WriteFailed;
+    }
+    w.writeAll("]}}") catch return error.WriteFailed;
+}
 
 fn string(w: anytype, value: []const u8) !void {
     try w.writeByte('"');
@@ -111,4 +115,10 @@ test "output_preserves_field_order_string_numbers_and_defaults" {
     const got = try presenter.output(&.{ .{ .dialog = .{ .title = "t", .text = "m" } }, .{ .draw_single = .{ .point = .{ .y = 1, .x = 2 }, .stone = .white, .mark = .best, .count = 3 } }, .{ .last_move = null }, .{ .game_result = .{ .winner = null, .player = null, .level = null } }, .{ .game_result = .{ .winner = .black, .player = .white, .level = .strong } } });
     try std.testing.expectEqualStrings("{\"Auth\":\"[SUCCESS]\",\"Callbacks\":{\"Funcs\":[{\"Function\":\"ViewMsgDlg\",\"Param1\":\"t\",\"Param2\":\"m\",\"Param3\":\"\",\"Param4\":\"\",\"Param5\":\"\"},{\"Function\":\"DrawSingle\",\"Param1\":\"1\",\"Param2\":\"2\",\"Param3\":\"2\",\"Param4\":\"2\",\"Param5\":\"3\"},{\"Function\":\"LastMove\",\"Param1\":\"-1\",\"Param2\":\"-1\",\"Param3\":\"\",\"Param4\":\"\",\"Param5\":\"\"},{\"Function\":\"GameResult\",\"Param1\":\"0\",\"Param2\":\"0\",\"Param3\":\"0\",\"Param4\":\"\",\"Param5\":\"\"},{\"Function\":\"GameResult\",\"Param1\":\"1\",\"Param2\":\"2\",\"Param3\":\"2\",\"Param4\":\"\",\"Param5\":\"\"}]}}", got);
     try std.testing.expectEqualStrings("{\"Auth\":\"\",\"Callbacks\":{\"Funcs\":[]}}", try presenter.unknown());
+}
+
+test "output maps allocating writer failure to out of memory" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    const presenter = Presenter{ .arena = failing.allocator() };
+    try std.testing.expectError(error.OutOfMemory, presenter.output(&.{.{ .wait = 1 }}));
 }

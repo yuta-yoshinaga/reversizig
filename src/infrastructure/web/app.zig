@@ -27,7 +27,14 @@ pub const App = struct {
     pub fn init(gpa: std.mem.Allocator, io: std.Io, public: std.Io.Dir, picker: domain.Picker) !App {
         const files = try assets.load(gpa, io, public);
         const cpus = std.Thread.getCpuCount() catch 1;
-        return .{ .gpa = gpa, .io = io, .files = files, .picker = picker, .sessions = Sessions.init(gpa, io), .thinking = .{ .permits = @max(1, cpus) } };
+        return .{
+            .gpa = gpa,
+            .io = io,
+            .files = files,
+            .picker = picker,
+            .sessions = Sessions.init(gpa, io),
+            .thinking = .{ .permits = @max(1, cpus) },
+        };
     }
 
     /// Releases application-owned memory.
@@ -75,7 +82,7 @@ pub const App = struct {
             // take every permit, and stop the games of all players.
             self.thinking.waitUncancelable(self.io);
             defer self.thinking.post(self.io);
-            break :result try controller.execute(arena, .{ .func = form.func, .para = form.para, .y = form.y, .x = form.x }, &session.game, lost);
+            break :result try controller.execute(arena, form, &session.game, lost);
         };
         // The page then starts a new game, so there is nothing to store.
         if (result.status == .conflict) return self.response(arena, .conflict, result.body, &.{json}, false);

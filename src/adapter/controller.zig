@@ -23,7 +23,7 @@ pub fn execute(arena: std.mem.Allocator, form: Form, game: *Game, lost: bool) er
     var candidate = game.*;
     var interactor = Interactor(Presenter).init(&candidate, presenter, &events);
     const command = std.meta.stringToEnum(Command, form.func);
-    if (lost and isLostCommand(command)) return .{ .status = .conflict, .body = try onlyOutOfMemory([]const u8, presenter.unknown()) };
+    if (lost and isLostCommand(command)) return .{ .status = .conflict, .body = try presenter.unknown() };
 
     if (command == .setSetting or command == .@"resume") {
         const value = parseSetting(arena, form.para) catch |err| switch (err) {
@@ -46,23 +46,16 @@ pub fn execute(arena: std.mem.Allocator, form: Form, game: *Game, lost: bool) er
 
     const body = switch (command orelse {
         game.* = candidate;
-        return .{ .status = .ok, .body = try onlyOutOfMemory([]const u8, interactor.unknown()) };
+        return .{ .status = .ok, .body = try interactor.unknown() };
     }) {
         .setSetting, .@"resume" => unreachable,
-        .reset => try onlyOutOfMemory([]const u8, interactor.reset()),
-        .redraw => try onlyOutOfMemory([]const u8, interactor.redraw()),
-        .reversiPlay => try onlyOutOfMemory([]const u8, interactor.play(atoi(form.y), atoi(form.x))),
-        .undo => try onlyOutOfMemory([]const u8, interactor.undo()),
+        .reset => try interactor.reset(),
+        .redraw => try interactor.redraw(),
+        .reversiPlay => try interactor.play(atoi(form.y), atoi(form.x)),
+        .undo => try interactor.undo(),
     };
     game.* = candidate;
     return .{ .status = .ok, .body = body };
-}
-
-fn onlyOutOfMemory(comptime T: type, result: anyerror!T) error{OutOfMemory}!T {
-    return result catch |err| switch (err) {
-        error.OutOfMemory => error.OutOfMemory,
-        else => unreachable,
-    };
 }
 
 fn isLostCommand(command: ?Command) bool {

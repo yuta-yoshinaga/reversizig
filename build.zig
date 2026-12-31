@@ -20,6 +20,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "reversizig", .module = reversizig }},
         }),
     });
+    b.installArtifact(executable);
     const run = b.addRunArtifact(executable);
     run.step.dependOn(b.getInstallStep());
     b.step("run", "Run reversizig").dependOn(&run.step);

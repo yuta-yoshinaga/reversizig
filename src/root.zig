@@ -7,6 +7,8 @@ pub const domain = @import("domain.zig");
 pub const usecase = @import("usecase/interactor.zig");
 /// HTTP application boundary.
 pub const web = @import("web.zig");
+/// HTTP socket server.
+pub const server = @import("infrastructure/web/server.zig");
 /// Boundary adapters.
 pub const adapter = struct {
     /// JSON presenter.
@@ -26,4 +28,5 @@ test {
     std.testing.refAllDecls(@import("infrastructure/web/form.zig"));
     std.testing.refAllDecls(@import("infrastructure/web/game_cookie.zig"));
     std.testing.refAllDecls(@import("infrastructure/web/session.zig"));
+    std.testing.refAllDecls(@import("infrastructure/web/server.zig"));
 }
