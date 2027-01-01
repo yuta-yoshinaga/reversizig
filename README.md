@@ -98,7 +98,7 @@ PC に入れて遊ぶアプリもあります。
 
 4 色: [Electron（Windows・Mac・Linux）](https://github.com/yuta-yoshinaga/electron_reversi4color) ／ [WPF（Windows）](https://github.com/yuta-yoshinaga/reversi4colorwpf) ／ [Windows Forms（Windows）](https://github.com/yuta-yoshinaga/reversi4colorform)
 
-どの版も、共通の画面を使っています。
+ブラウザで遊ぶ版と Electron 版は、共通の画面を使っています。
 
 ## 開発
 
