@@ -7,12 +7,37 @@
   ],
   "baseBranchPatterns": ["develop"],
   "automerge": false,
+  "customDatasources": {
+    "zig": {
+      "defaultRegistryUrlTemplate": "https://ziglang.org/download/index.json",
+      "transformTemplates": ["($root := $; {\"releases\": $append([], $map($filter($keys($root), function($version) { $version != 'master' }), function($version) { {\"version\": $version, \"releaseTimestamp\": $substring($lookup($root, $version).date, 0, 10)} }))})"]
+    }
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts\\/install-zig\\.sh$/"],
+      "matchStrings": ["version=(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "datasourceTemplate": "custom.zig",
+      "depNameTemplate": "zig",
+      "versioningTemplate": "semver"
+    }
+  ],
   "packageRules": [
     {
       "description": "Group small updates to reduce pull requests",
       "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "groupName": "non-major updates",
       "groupSlug": "non-major"
+    },
+    {
+      "description": "Zig checksums and project version declarations need manual updates",
+      "matchDatasources": ["custom.zig"],
+      "matchDepNames": ["zig"],
+      "groupName": "Zig",
+      "groupSlug": "zig",
+      "automerge": false,
+      "prBodyNotes": ["Before merging, update by hand both architecture sha256 values in scripts/install-zig.sh and the Zig version in build.zig.zon, README.md, and CLAUDE.md; CI will fail until these values match."]
     },
     {
       "description": "These run only on a production release, so no PR check tries them",

@@ -29,13 +29,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Zig 0.17.1
-        run: |
-          curl -fsSL https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz -o /tmp/zig.tar.xz
-          echo '3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /tmp/zig.tar.xz' | sha256sum -c -
-          mkdir -p "$HOME/.local/zig-0.17.1"
-          tar -xJf /tmp/zig.tar.xz --strip-components=1 -C "$HOME/.local/zig-0.17.1"
-          echo "$HOME/.local/zig-0.17.1" >> "$GITHUB_PATH"
+      - name: Install Zig
+        run: scripts/install-zig.sh "$HOME/.local/zig" && echo "$HOME/.local/zig" >> "$GITHUB_PATH"
       - run: .claude/receipt-check.sh
 
   coverage:
@@ -44,13 +39,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Zig 0.17.1
-        run: |
-          curl -fsSL https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz -o /tmp/zig.tar.xz
-          echo '3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /tmp/zig.tar.xz' | sha256sum -c -
-          mkdir -p "$HOME/.local/zig-0.17.1"
-          tar -xJf /tmp/zig.tar.xz --strip-components=1 -C "$HOME/.local/zig-0.17.1"
-          echo "$HOME/.local/zig-0.17.1" >> "$GITHUB_PATH"
+      - name: Install Zig
+        run: scripts/install-zig.sh "$HOME/.local/zig" && echo "$HOME/.local/zig" >> "$GITHUB_PATH"
       - run: scripts/coverage.sh
 
   docker-image:
@@ -88,13 +78,8 @@ jobs:
           repository: yuta-yoshinaga/reversigo
           ref: ${{ steps.page.outputs.tag }}
           path: reversigo
-      - name: Install Zig 0.17.1
-        run: |
-          curl -fsSL https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz -o /tmp/zig.tar.xz
-          echo '3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /tmp/zig.tar.xz' | sha256sum -c -
-          mkdir -p "$HOME/.local/zig-0.17.1"
-          tar -xJf /tmp/zig.tar.xz --strip-components=1 -C "$HOME/.local/zig-0.17.1"
-          echo "$HOME/.local/zig-0.17.1" >> "$GITHUB_PATH"
+      - name: Install Zig
+        run: scripts/install-zig.sh "$HOME/.local/zig" && echo "$HOME/.local/zig" >> "$GITHUB_PATH"
         working-directory: .
       - run: ZIG_GLOBAL_CACHE_DIR="$GITHUB_WORKSPACE/.zig-cache/global" zig build -Doptimize=ReleaseSafe
         working-directory: .
