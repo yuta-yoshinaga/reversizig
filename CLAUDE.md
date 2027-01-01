@@ -6,7 +6,7 @@ ReversiZig serves a browser Reversi game. The Zig server applies the game rules,
 
 ## Requirements
 
-Use Zig 0.17.1 and the standard library only. Download the Linux x86_64 tarball from `https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz`, verify SHA-256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`, and extract it. Set `ZIG_GLOBAL_CACHE_DIR` to `.zig-cache/global` when building in a sandbox.
+Use Zig 0.17.1 and the standard library only. Install Zig with `scripts/install-zig.sh <dir>`. Set `ZIG_GLOBAL_CACHE_DIR` to `.zig-cache/global` when building in a sandbox.
 
 ## Commands
 
@@ -36,7 +36,7 @@ The authoritative page and server contract is [reversigo's `docs/page-server-con
 
 `tests/golden/` records the behavior of reversigo v1.9.3 (102 games, 8,092 steps, made by `tests/golden/generate.sh`). Do not change expected results to match an implementation. Keep `tests/golden.zig` and `tests/golden/` unchanged. The CI Coverage job requires at least 80% line coverage; `scripts/coverage.sh` excludes test lines and `src/main.zig` from measurement.
 
-Zig's version is not updated by Renovate, so manually keep the version and SHA-256 in `Dockerfile`, both Zig-installing jobs in `ci.yml`, and the job in `api-docs.yml`, and the version in `README.md` and `CLAUDE.md`, in sync.
+Renovate updates the version in `scripts/install-zig.sh`. For each Zig update, manually update both architecture SHA-256 values in that script and the version in `build.zig.zon`, `README.md`, and `CLAUDE.md`; CI checks that these values match.
 
 `.github/workflows/api-docs.yml` builds documentation from the `///` and `//!` comments with Zig's standard documentation generator, and publishes it at https://yuta-yoshinaga.github.io/reversizig/ on every push to `develop`. A file or public declaration without a description fails the build.
 
