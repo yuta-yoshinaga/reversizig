@@ -93,4 +93,8 @@ jobs:
           printf 'module.exports = () => {};\n' > global-setup.js
           mkdir -p .bin
           cp ../../zig-out/bin/reversizig .bin/server
+      # Test our own page: without these, the tests open the page of reversigo.
       - run: npm test
+        env:
+          PAGE_ROOT: ${{ github.workspace }}
+          PAGE_STORAGE: zig
