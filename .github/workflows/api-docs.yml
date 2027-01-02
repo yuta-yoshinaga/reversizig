@@ -21,8 +21,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-zig.sh') }}
       - name: Install Zig
-        run: scripts/install-zig.sh "$HOME/.local/zig" && echo "$HOME/.local/zig" >> "$GITHUB_PATH"
+        run: |
+          [ -x "$HOME/.local/zig/zig" ] || scripts/install-zig.sh "$HOME/.local/zig"
+          echo "$HOME/.local/zig" >> "$GITHUB_PATH"
       - run: scripts/api-docs.sh
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'

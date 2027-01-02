@@ -29,8 +29,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-zig.sh') }}
       - name: Install Zig
-        run: scripts/install-zig.sh "$HOME/.local/zig" && echo "$HOME/.local/zig" >> "$GITHUB_PATH"
+        run: |
+          [ -x "$HOME/.local/zig/zig" ] || scripts/install-zig.sh "$HOME/.local/zig"
+          echo "$HOME/.local/zig" >> "$GITHUB_PATH"
       - run: .claude/receipt-check.sh
 
   coverage:
@@ -39,8 +45,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-zig.sh') }}
       - name: Install Zig
-        run: scripts/install-zig.sh "$HOME/.local/zig" && echo "$HOME/.local/zig" >> "$GITHUB_PATH"
+        run: |
+          [ -x "$HOME/.local/zig/zig" ] || scripts/install-zig.sh "$HOME/.local/zig"
+          echo "$HOME/.local/zig" >> "$GITHUB_PATH"
       - run: scripts/coverage.sh
 
   docker-image:
@@ -83,9 +95,21 @@ jobs:
           repository: yuta-yoshinaga/reversigo
           ref: ${{ steps.page.outputs.tag }}
           path: reversigo
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/zig
+          key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-zig.sh') }}
       - name: Install Zig
-        run: scripts/install-zig.sh "$HOME/.local/zig" && echo "$HOME/.local/zig" >> "$GITHUB_PATH"
+        run: |
+          [ -x "$HOME/.local/zig/zig" ] || scripts/install-zig.sh "$HOME/.local/zig"
+          echo "$HOME/.local/zig" >> "$GITHUB_PATH"
         working-directory: .
+      # Zig compares the contents of the sources itself, so an older cache is safe.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .zig-cache
+          key: zig-browser-${{ runner.os }}-${{ hashFiles('scripts/install-zig.sh', 'build.zig', 'build.zig.zon', 'src/**') }}
+          restore-keys: zig-browser-${{ runner.os }}-
       - run: ZIG_GLOBAL_CACHE_DIR="$GITHUB_WORKSPACE/.zig-cache/global" zig build -Doptimize=ReleaseSafe
         working-directory: .
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
