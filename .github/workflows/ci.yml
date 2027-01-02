@@ -104,13 +104,14 @@ jobs:
           [ -x "$HOME/.local/zig/zig" ] || scripts/install-zig.sh "$HOME/.local/zig"
           echo "$HOME/.local/zig" >> "$GITHUB_PATH"
         working-directory: .
-      # Zig compares the contents of the sources itself, so an older cache is safe.
+      # Zig compares the contents of the sources itself, so an older cache is safe. The build names the target of the
+      # Docker image: without it, Zig builds for the processor of the runner, and another runner cannot use the cache.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .zig-cache
-          key: zig-browser-${{ runner.os }}-${{ hashFiles('scripts/install-zig.sh', 'build.zig', 'build.zig.zon', 'src/**') }}
-          restore-keys: zig-browser-${{ runner.os }}-
-      - run: ZIG_GLOBAL_CACHE_DIR="$GITHUB_WORKSPACE/.zig-cache/global" zig build -Doptimize=ReleaseSafe
+          key: zig-browser-musl-${{ hashFiles('scripts/install-zig.sh', 'build.zig', 'build.zig.zon', 'src/**') }}
+          restore-keys: zig-browser-musl-
+      - run: ZIG_GLOBAL_CACHE_DIR="$GITHUB_WORKSPACE/.zig-cache/global" zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-linux-musl
         working-directory: .
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
