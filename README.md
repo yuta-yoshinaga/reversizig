@@ -82,7 +82,7 @@ tests/golden/generate.sh <reversigo の場所> v1.9.3
 - 同時に進める対局の処理数を CPU の数で制限します
 - `para` の JSON 項目名は大文字と小文字を区別し、値が `null` の項目は受け付けません。画面はこのような値を送りません
 
-## ほかの言語の版
+## ほかの版
 
 同じリバーシを、ほかの言語でも作っています。
 
@@ -113,6 +113,10 @@ PC に入れて遊ぶアプリもあります。
 | `scripts/shared-page.sh check` | 共通画面の複製を確認 |
 | `scripts/hooks-test.sh` | 共有フックの試験 |
 | `scripts/smoke-image.sh reversizig` | Docker イメージを確認 |
+
+ほかのコマンドと開発の決まりは [CLAUDE.md](CLAUDE.md) にあります。変更は `develop` 向けの Pull Request で送ってください。
+
+`master` にマージすると[本番環境](https://reversizig.onrender.com/)に反映され、[Release](https://github.com/yuta-yoshinaga/reversizig/releases) も作られます。
 
 ## ライセンス
 
