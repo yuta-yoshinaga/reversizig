@@ -44,6 +44,8 @@ Renovate updates the version in `scripts/install-zig.sh`. For each Zig update, m
 
 The files in `.claude/hooks/shared-hooks.manifest` are exact copies from repo-standards, at the commit in `scripts/shared-hooks.conf`. CI fails when a copy differs. Change them in repo-standards, then run `scripts/shared-hooks.sh sync <SHA>` here with a commit of its `main`. Run `scripts/hooks-test.sh` after changing `.claude/` or `.agents/`.
 
+The direction of dependencies follows `docs/design.md` of repo-standards. CI checks it with `scripts/check_design.py` from there.
+
 ## Testing
 
 Run the relevant Zig test step after changes. Use `scripts/shared-page.sh check` after page-related changes. CI builds and smoke tests the Docker image and runs the shared page browser tests against this server.
